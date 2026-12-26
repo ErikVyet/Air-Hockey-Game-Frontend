@@ -113,9 +113,10 @@ function HockeyTableWall({
 
 type HockeyTableProps = {
     surfaceRef?: Ref<Mesh>;
+    showLegs?: boolean;
 };
 
-export default function HockeyTable({ surfaceRef }: HockeyTableProps) {
+export default function HockeyTable({ surfaceRef, showLegs = false }: HockeyTableProps) {
     return (
         <group position={[0, -0.082, 0]}>
             <group>
@@ -124,11 +125,11 @@ export default function HockeyTable({ surfaceRef }: HockeyTableProps) {
                 {/* Subtle center line & goal crease markings */}
                 <mesh position={[0, 0.0505, 0]} rotation={[-Math.PI / 2, 0, 0]}>
                     <planeGeometry args={[0.96, 0.012]} />
-                    <meshBasicMaterial color={"#dc2626"} opacity={0.65} transparent />
+                    <meshBasicMaterial color={"#18181b"} opacity={0.85} transparent />
                 </mesh>
                 <mesh position={[0, 0.0506, 0]} rotation={[-Math.PI / 2, 0, 0]}>
                     <ringGeometry args={[0.14, 0.152, 48]} />
-                    <meshBasicMaterial color={"#dc2626"} opacity={0.55} transparent />
+                    <meshBasicMaterial color={"#18181b"} opacity={0.8} transparent />
                 </mesh>
                 <mesh position={[0, 0.0505, 0.98]} rotation={[-Math.PI / 2, 0, 0]}>
                     <ringGeometry args={[0.20, 0.212, 32, 1, 0, Math.PI]} />
@@ -147,6 +148,32 @@ export default function HockeyTable({ surfaceRef }: HockeyTableProps) {
                 <boxGeometry args={[0.41, 0.118, 0.08]} />
                 <meshStandardMaterial color={"black"} />
             </mesh>
+            {showLegs && (
+                <group name="hockey-table-legs">
+                    {/* Under-table cabinet skirt */}
+                    <mesh position={[0, -0.11, 0]}>
+                        <boxGeometry args={[1.08, 0.14, 2.08]} />
+                        <meshStandardMaterial color="#18181b" roughness={0.6} metalness={0.35} />
+                    </mesh>
+                    {/* Four sturdy arcade legs reaching VR floor (local y = -0.80 -> world -0.882) */}
+                    {[
+                        [-0.44, -0.88],
+                        [0.44, -0.88],
+                        [-0.44, 0.88],
+                        [0.44, 0.88],
+                    ].map(([lx, lz], idx) => (
+                        <mesh key={idx} position={[lx, -0.49, lz]}>
+                            <boxGeometry args={[0.1, 0.62, 0.1]} />
+                            <meshStandardMaterial color="#27272a" roughness={0.5} metalness={0.5} />
+                        </mesh>
+                    ))}
+                    {/* Lower stabilizer beam */}
+                    <mesh position={[0, -0.68, 0]}>
+                        <boxGeometry args={[0.82, 0.06, 1.66]} />
+                        <meshStandardMaterial color="#1f1f27" roughness={0.6} metalness={0.4} />
+                    </mesh>
+                </group>
+            )}
         </group>
     );
 }

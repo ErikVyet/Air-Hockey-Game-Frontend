@@ -68,15 +68,17 @@ export default function Scoreboard({ compact = false }: ScoreboardProps) {
                 </Stack>
 
                 <Stack
-                    className="shrink-0 px-1.5 sm:px-2 py-0.5 items-center bg-zinc-800 outline-1 outline-zinc-600 rounded-xs"
+                    className="shrink-0 h-7 px-2 items-center justify-center bg-zinc-800 outline-1 outline-zinc-600 rounded-md"
                     direction={"row"}
                     spacing={0.5}
                 >
-                    <Typography className={`${FONT_FAMILY} text-red-400! text-sm! sm:text-base! font-bold!`}>
+                    <Typography className={`${FONT_FAMILY} text-red-400! text-sm! sm:text-base! font-bold! leading-none!`}>
                         {redStrikerScore}
                     </Typography>
-                    <Typography className={`${FONT_FAMILY} text-zinc-400 text-xs!`}>:</Typography>
-                    <Typography className={`${FONT_FAMILY} text-blue-400! text-sm! sm:text-base! font-bold!`}>
+                    <Typography className={`${FONT_FAMILY} text-zinc-400 text-sm! sm:text-base! font-bold! leading-none!`}>
+                        :
+                    </Typography>
+                    <Typography className={`${FONT_FAMILY} text-blue-400! text-sm! sm:text-base! font-bold! leading-none!`}>
                         {blueStrikerScore}
                     </Typography>
                 </Stack>

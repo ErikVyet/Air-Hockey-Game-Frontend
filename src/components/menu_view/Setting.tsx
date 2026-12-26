@@ -7,8 +7,10 @@ import { SettingContext } from "../../contexts/SettingContext";
 import { MenuContext } from "../../contexts/MenuContext";
 import { MenuAction } from "../../enums/MenuAction";
 import { CustomSlider, CustomSwitch } from "../common/CustomInput";
+import FadeScrollArea from "../common/FadeScrollArea";
 import { soundEngine } from "../../utils/sound";
 import useViewport from "../../hooks/useViewport";
+import { clampVRHeightOffset } from "../../utils/vr";
 
 export default function Setting() {
     const settingContext = useContext(SettingContext);
@@ -26,10 +28,10 @@ export default function Setting() {
         setFullScreen,
         touchOffset,
         setTouchOffset,
-        vrMode,
-        setVrMode,
-        arMode,
-        setArMode,
+        vrHand,
+        setVrHand,
+        vrHeightOffset,
+        setVrHeightOffset,
     } = settingContext;
     const { setMenuAction } = menuContext;
 
@@ -52,38 +54,42 @@ export default function Setting() {
             return next;
         });
     };
-    const handleVrModeChange = () => {
-        setVrMode((prev) => {
-            const next = !prev;
-            if (next) setArMode(false);
+    const handleVrHandChange = () => {
+        setVrHand((prev) => {
+            const next = prev === "right" ? "left" : "right";
+            localStorage.setItem("vr-hand", next);
             return next;
         });
     };
-    const handleArModeChange = () => {
-        setArMode((prev) => {
-            const next = !prev;
-            if (next) setVrMode(false);
-            return next;
-        });
+    const handleVrHeightChange = (_event: Event, value: number | number[], _activeThumb: number) => {
+        const meters = clampVRHeightOffset((value as number) / 100);
+        setVrHeightOffset(meters);
+    };
+    const handleVrHeightCommitted = (_event: SyntheticEvent | Event, value: number | number[]) => {
+        const meters = clampVRHeightOffset((value as number) / 100);
+        localStorage.setItem("vr-height-offset", String(meters));
     };
     const handleBackClick = () => setMenuAction(MenuAction.ORIGINAL);
 
     return (
-        <Box className="w-full h-dvh flex items-center justify-center lg:justify-start pl-7 pr-6 py-6 sm:p-8 lg:p-0 overflow-y-auto overflow-x-hidden">
+        <Box className="w-full h-dvh flex items-center justify-center lg:justify-start pl-7 pr-6 py-6 sm:p-8 lg:py-10 lg:px-12 overflow-hidden">
             <Stack
-                className="w-full max-w-md lg:w-sm lg:max-w-none max-h-[88dvh] lg:max-h-none lg:h-dvh overflow-y-auto overflow-x-hidden lg:overflow-visible pl-6 pr-5 py-6 sm:p-8 lg:p-12 justify-start lg:justify-center bg-zinc-900/80 backdrop-blur-xs outline-3 outline-zinc-800 rounded-xl lg:bg-transparent lg:backdrop-blur-none lg:outline-none lg:rounded-none"
-                spacing={viewport.isCompactLayout ? 3 : 4}
+                className="w-full max-w-md lg:w-sm lg:max-w-none max-h-[88dvh] lg:max-h-[calc(100dvh-5rem)] pl-5 pr-4 py-5 sm:p-7 lg:p-0 bg-zinc-900/80 backdrop-blur-xs outline-3 outline-zinc-800 rounded-xl lg:bg-transparent lg:backdrop-blur-none lg:outline-none lg:rounded-none overflow-hidden"
+                spacing={viewport.isCompactLayout ? 2 : 3}
                 sx={{ boxShadow: viewport.isCompactLayout ? `-8px 8px 0 ${grey[800]}` : "none" }}
                 component={motion.div}
                 initial={{ opacity: 0, x: -40 }}
                 whileInView={{ opacity: 1, x: 0 }}
                 transition={{ duration: 0.3 }}
             >
-                <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-2xl! sm:text-3xl! uppercase`}>
+                {/* Fixed Header */}
+                <Typography className={`shrink-0 pl-2 ${FONT_FAMILY} ${TEXT_COLOR} text-2xl! sm:text-3xl! uppercase`}>
                     Setting
                 </Typography>
-                <Stack className="w-full justify-center items-center" spacing={viewport.isCompactLayout ? 3 : 4}>
-                    <Stack className="w-full justify-center items-center" spacing={viewport.isCompactLayout ? 2.5 : 3}>
+
+                {/* Scrollable Middle Area (hidden scrollbar + dynamic top/bottom fade) */}
+                <FadeScrollArea fadeSize={36}>
+                    <Stack className="w-full justify-center items-center pb-3" spacing={viewport.isCompactLayout ? 2.5 : 3}>
                         <CustomSlider
                             value={masterVolume}
                             range={[0, 100]}
@@ -100,13 +106,31 @@ export default function Setting() {
                             onChange={handleFpsChange}
                             onChangeCommitted={handleFpsChangeCommitted}
                         />
+                        <CustomSlider
+                            value={Math.round(vrHeightOffset * 100)}
+                            range={[-25, 25]}
+                            color={"yellow"}
+                            label={"VR Table Height (cm)"}
+                            onChange={handleVrHeightChange}
+                            onChangeCommitted={handleVrHeightCommitted}
+                        />
+                        <CustomSwitch
+                            checked={vrHand === "right"}
+                            onText="Right"
+                            offText="Left"
+                            color={"yellow"}
+                            label={"VR Hand"}
+                            onChange={handleVrHandChange}
+                        />
                         <CustomSwitch checked={touchOffset} color={"yellow"} label={"Touch Offset"} onChange={handleTouchOffsetChange} />
                         <CustomSwitch checked={fullScreen} color={"yellow"} label={"Fullscreen"} onChange={handleFullScreenChange} />
-                        <CustomSwitch checked={vrMode} color={"yellow"} label={"VR Mode"} onChange={handleVrModeChange} />
-                        <CustomSwitch checked={arMode} color={"yellow"} label={"AR Mode"} onChange={handleArModeChange} />
                     </Stack>
+                </FadeScrollArea>
+
+                {/* Fixed Footer Action */}
+                <Box className="shrink-0 pl-2 pb-1.5 pt-0.5">
                     <Button
-                        className="w-fit! px-7! sm:px-8! py-2! min-h-11 font-orbitron! text-base! sm:text-lg! place-self-start bg-zinc-900! outline-3! outline-zinc-600! whitespace-nowrap!"
+                        className="w-fit! px-7! sm:px-8! py-2! min-h-11 font-orbitron! text-base! sm:text-lg! bg-zinc-900! outline-3! outline-zinc-600! whitespace-nowrap!"
                         variant={"contained"}
                         sx={{ boxShadow: `-6px 6px 0 ${grey[700]}` }}
                         disableRipple
@@ -114,7 +138,7 @@ export default function Setting() {
                     >
                         Back
                     </Button>
-                </Stack>
+                </Box>
             </Stack>
         </Box>
     );

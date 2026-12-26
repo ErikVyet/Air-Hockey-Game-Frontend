@@ -48,17 +48,17 @@ export function getGameCameraPose(
 
     const isRed = side !== "blue";
 
-    // Preserve exact original desktop perspective
+    // Desktop perspective centered horizontally on X=0
     if (viewport.isDesktop) {
         if (isRed) {
             return {
                 position: [...RED_STRIKER_CAMERA_POSITION],
-                target: [RED_STRIKER_CAMERA_POSITION[0], 0, 0],
+                target: [0, 0, 0],
             };
         }
         return {
-            position: [-BLUE_STRIKER_CAMERA_POSITION[0], BLUE_STRIKER_CAMERA_POSITION[1], BLUE_STRIKER_CAMERA_POSITION[2]],
-            target: [-BLUE_STRIKER_CAMERA_POSITION[0], 0, 0],
+            position: [...BLUE_STRIKER_CAMERA_POSITION],
+            target: [0, 0, 0],
         };
     }
 

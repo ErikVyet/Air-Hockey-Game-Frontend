@@ -1,26 +1,31 @@
 import { CameraControls, CameraControlsImpl } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
+import { XR } from "@react-three/xr";
 import { CAMERA_TRANSITION_DURATION, DEFAULT_CAMERA_POSITION } from "../constants/scene";
 import { DynamicGameScene } from "../components/common/GameScene";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { SessionContext } from "../contexts/SessionContext";
 import { useNavigate, useParams } from "react-router-dom";
 import useClient from "../hooks/useClient";
-import { Alert, Badge, Box, Button, Chip, IconButton, Snackbar, Stack, Typography } from "@mui/material";
+import { Alert, Badge, Box, Button, Chip, IconButton, Snackbar, Stack, Tooltip, Typography } from "@mui/material";
 import { SNACKBAR_COMMON_PROPS } from "../constants/props";
 import { SessionMessage } from "../enums/SessionMessage";
 import { FONT_FAMILY, TEXT_COLOR } from "../constants/style";
 import { SettingContext } from "../contexts/SettingContext";
 import type { IGameState, MatchPhase } from "../interfaces/IGameState";
 import type { IGameResult } from "../interfaces/IGameResult";
-import { Chat, Close, Menu as MenuIcon, NetworkPing, ScreenRotation } from "@mui/icons-material";
-import { blue, grey, red } from "@mui/material/colors";
+import { Chat, Close, Menu as MenuIcon, NetworkPing, ScreenRotation, ViewInAr } from "@mui/icons-material";
+import { blue, grey, purple, red } from "@mui/material/colors";
 import { soundEngine } from "../utils/sound";
 import useViewport from "../hooks/useViewport";
 import { getGameCameraPose } from "../utils/camera";
 import Scoreboard from "../components/common/Scoreboard";
 import ChatPanel from "../components/common/ChatPanel";
 import { motion } from "motion/react";
+import VRPlayerRig from "../components/vr/VRPlayerRig";
+import VRHud3D from "../components/vr/VRHud3D";
+import { checkWebXRVRSupport, clampVRHeightOffset } from "../utils/vr";
+import type { PlayerSide } from "../physics/types";
 
 export default function GameView() {
     const settingContext = useContext(SettingContext);
@@ -38,20 +43,33 @@ export default function GameView() {
     const masterVolumeRef = useRef<number>(masterVolume);
     const isChatOpenRef = useRef<boolean>(false);
     const lastSeenMessageCountRef = useRef<number>(0);
+    const isInVRRef = useRef<boolean>(false);
+    const pendingVRResultRef = useRef<IGameResult | null>(null);
 
     const [isControlsReady, setIsControlsReady] = useState(false);
     const [phase, setPhase] = useState<MatchPhase>("countdown");
     const [countDown, setCountDown] = useState(3);
-    const [lastGoalBy, setLastGoalBy] = useState<"" | "red" | "blue">("");
+    const [lastGoalBy, setLastGoalBy] = useState<"" | PlayerSide>("");
     const [disconnectedPlayerName, setDisconnectedPlayerName] = useState("");
     const [reconnectSecondsLeft, setReconnectSecondsLeft] = useState(0);
     const [round, setRound] = useState(1);
+    const [redName, setRedName] = useState("Red");
+    const [blueName, setBlueName] = useState("Blue");
+    const [redScore, setRedScore] = useState(0);
+    const [blueScore, setBlueScore] = useState(0);
+    const [targetScore, setTargetScore] = useState(5);
+    const [winnerSide, setWinnerSide] = useState<"" | PlayerSide>("");
+    const [endReasonText, setEndReasonText] = useState("");
+
     const [pingMs, setPingMs] = useState<number | null>(null);
     const [isEscMenuOpen, setIsEscMenuOpen] = useState(false);
+    const [isVRMenuOpen, setIsVRMenuOpen] = useState(false);
     const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
     const [seenChat, setSeenChat] = useState(true);
     const [confirmLeave, setConfirmLeave] = useState(false);
     const [dismissedRotateHint, setDismissedRotateHint] = useState(false);
+    const [isVRSupported, setIsVRSupported] = useState<boolean>(false);
+    const [isInVR, setIsInVR] = useState<boolean>(false);
 
     const [openAlert, setOpenAlert] = useState(false);
     const [isError, setIsError] = useState(false);
@@ -59,9 +77,19 @@ export default function GameView() {
 
     const activeSession = sessionContext?.activeSession ?? null;
     const setActiveSession = sessionContext?.setActiveSession;
+    const store = settingContext?.store;
+    const vrHand = settingContext?.vrHand ?? "right";
+    const setVrHand = settingContext?.setVrHand;
+    const vrHeightOffset = settingContext?.vrHeightOffset ?? 0;
+    const setVrHeightOffset = settingContext?.setVrHeightOffset;
 
     const currentPlayer = activeSession?.state?.players?.get(activeSession.sessionId);
     const isSpectator = currentPlayer?.role === "spectator";
+    const myRole: "player" | "spectator" = isSpectator ? "spectator" : "player";
+    const mySide: PlayerSide | "" =
+        currentPlayer?.role === "player"
+            ? ((currentPlayer.side || (currentPlayer.isHost ? "red" : "blue")) as PlayerSide)
+            : "";
 
     useEffect(() => {
         masterVolumeRef.current = masterVolume;
@@ -71,6 +99,46 @@ export default function GameView() {
         isChatOpenRef.current = isChatDrawerOpen;
     }, [isChatDrawerOpen]);
 
+    useEffect(() => {
+        isInVRRef.current = isInVR;
+    }, [isInVR]);
+
+    // Check WebXR immersive-vr capability and subscribe to XR store mode changes
+    useEffect(() => {
+        let mounted = true;
+        checkWebXRVRSupport().then((supported) => {
+            if (mounted) setIsVRSupported(supported);
+        });
+
+        if (!store) return () => { mounted = false; };
+
+        const syncMode = () => {
+            const activeVR = store.getState().mode === "immersive-vr";
+            setIsInVR(activeVR);
+            if (!activeVR) {
+                setIsVRMenuOpen(false);
+                // If match finished while in VR, navigate smoothly once VR session ends
+                if (pendingVRResultRef.current) {
+                    const result = pendingVRResultRef.current;
+                    pendingVRResultRef.current = null;
+                    activeSession?.leave(true).catch(() => {});
+                    setActiveSession?.(null);
+                    navigate("/game/result", { replace: true, state: result });
+                }
+            }
+        };
+
+        syncMode();
+        const unsubStore = store.subscribe(syncMode);
+        const unsubEnd = store.onSessionEnd(syncMode);
+
+        return () => {
+            mounted = false;
+            unsubStore();
+            unsubEnd();
+        };
+    }, [activeSession, navigate, setActiveSession, store]);
+
     const handleOpenAlert = useCallback((error: boolean, alertMessage: string) => {
         setIsError(error);
         setMessage(alertMessage);
@@ -78,6 +146,7 @@ export default function GameView() {
     }, []);
 
     const handleUpdatePlayerView = useCallback(() => {
+        if (isInVRRef.current) return;
         const cameraControls = cameraControlsRef.current;
         if (!activeSession?.state?.players || !cameraControls) return;
 
@@ -172,10 +241,22 @@ export default function GameView() {
         const syncFromState = (state: IGameState) => {
             setPhase((state.phase as MatchPhase) ?? "countdown");
             setCountDown(state.countDown);
-            setLastGoalBy(state.lastGoalBy ?? "");
+            setLastGoalBy((state.lastGoalBy as "" | PlayerSide) ?? "");
             setDisconnectedPlayerName(state.disconnectedPlayerName ?? "");
             setReconnectSecondsLeft(state.reconnectSecondsLeft ?? 0);
             setRound(state.round ?? 1);
+            setRedScore(state.redScore ?? 0);
+            setBlueScore(state.blueScore ?? 0);
+            setTargetScore(state.maxRounds ?? 5);
+
+            state.players?.forEach((player) => {
+                if (player.role !== "player") return;
+                if (player.side === "red" || (!player.side && player.isHost)) {
+                    setRedName(player.name);
+                } else {
+                    setBlueName(player.name);
+                }
+            });
 
             const msgCount = state.messages?.length ?? 0;
             if (isChatOpenRef.current) {
@@ -209,21 +290,42 @@ export default function GameView() {
             if (payload && typeof payload.redScore === "number" && typeof payload.blueScore === "number") {
                 result = payload;
             } else {
-                let redName = "Red";
-                let blueName = "Blue";
+                let rName = "Red";
+                let bName = "Blue";
                 activeSession.state.players.forEach((player) => {
                     if (player.role !== "player") return;
-                    if (player.side === "red" || player.isHost) redName = player.name;
-                    else blueName = player.name;
+                    if (player.side === "red" || player.isHost) rName = player.name;
+                    else bName = player.name;
                 });
                 result = {
-                    redName,
-                    blueName,
+                    redName: rName,
+                    blueName: bName,
                     redScore: activeSession.state.redScore,
                     blueScore: activeSession.state.blueScore,
                     winnerSide: activeSession.state.winnerSide,
                     reason: activeSession.state.endReason || "score",
                 };
+            }
+
+            setRedName(result.redName);
+            setBlueName(result.blueName);
+            setRedScore(result.redScore);
+            setBlueScore(result.blueScore);
+            setWinnerSide((result.winnerSide as "" | PlayerSide) || "");
+            setEndReasonText(
+                result.reason === "forfeit"
+                    ? `${result.forfeitedBy || "Opponent"} left the match (Forfeit)`
+                    : result.reason === "disconnect_timeout"
+                      ? `${result.forfeitedBy || "Opponent"} disconnected (Timeout)`
+                      : ""
+            );
+            setPhase("finished");
+
+            // If inside VR, display the 3D Result Panel until user clicks Exit VR
+            if (isInVRRef.current) {
+                pendingVRResultRef.current = result;
+                soundEngine.playMatchEnd(masterVolumeRef.current);
+                return;
             }
 
             activeSession
@@ -237,6 +339,7 @@ export default function GameView() {
 
         const handleLeave = () => {
             if (isNavigatingToResultRef.current) return;
+            store?.getState().session?.end().catch(() => {});
             setActiveSession?.(null);
             navigate("/", { replace: true });
         };
@@ -251,15 +354,39 @@ export default function GameView() {
             activeSession.onLeave.remove(handleLeave);
             offResult();
         };
-    }, [activeSession, client, handleOpenAlert, handleUpdatePlayerView, navigate, reconnectionToken, setActiveSession]);
+    }, [activeSession, client, handleOpenAlert, handleUpdatePlayerView, navigate, reconnectionToken, setActiveSession, store]);
 
     useEffect(() => {
-        if (activeSession && isControlsReady) {
+        if (activeSession && isControlsReady && !isInVR) {
             handleUpdatePlayerView();
         }
-    }, [activeSession, isControlsReady, handleUpdatePlayerView]);
+    }, [activeSession, isControlsReady, isInVR, handleUpdatePlayerView]);
+
+    const handleEnterVR = () => {
+        if (!store) return;
+        soundEngine.unlock();
+        if (store.getState().mode === "immersive-vr") {
+            store.getState().session?.end().catch(() => {});
+            return;
+        }
+        store
+            .enterVR()
+            .then((session) => {
+                if (!session) {
+                    handleOpenAlert(true, "WebXR VR not detected — open on Meta Quest 3 or enable Immersive Web Emulator");
+                }
+            })
+            .catch(() => {
+                handleOpenAlert(true, "Unable to enter VR — check Meta Quest 3 browser or Immersive Web Emulator");
+            });
+    };
+
+    const handleExitVR = () => {
+        store?.getState().session?.end().catch(() => {});
+    };
 
     const handleLeaveMatch = () => {
+        store?.getState().session?.end().catch(() => {});
         if (!activeSession) {
             navigate("/", { replace: true });
             return;
@@ -280,6 +407,27 @@ export default function GameView() {
             });
     };
 
+    const handleToggleVRHand = () => {
+        setVrHand?.((prev) => {
+            const next = prev === "right" ? "left" : "right";
+            localStorage.setItem("vr-hand", next);
+            return next;
+        });
+    };
+
+    const handleAdjustVRHeight = (delta: number) => {
+        setVrHeightOffset?.((prev) => {
+            const next = clampVRHeightOffset(prev + delta);
+            localStorage.setItem("vr-height-offset", String(next));
+            return next;
+        });
+    };
+
+    const handleResetVRHeight = () => {
+        setVrHeightOffset?.(0);
+        localStorage.setItem("vr-height-offset", "0");
+    };
+
     const handleToggleChatDrawer = () => {
         setIsChatDrawerOpen((prev) => {
             const next = !prev;
@@ -293,19 +441,19 @@ export default function GameView() {
 
     const handleCloseAlert = () => setOpenAlert(false);
 
-    if (!settingContext || !sessionContext) return null;
+    if (!settingContext || !sessionContext || !store) return null;
 
     const pingColor =
         pingMs === null ? "#a1a1aa" : pingMs < 60 ? "#22c55e" : pingMs < 120 ? "#eab308" : "#ef4444";
 
     return (
         <Box className="relative w-full h-dvh overflow-hidden touch-none select-none">
-            {/* Desktop Top-Center Ping & Menu HUD */}
+            {/* Desktop Top-Center Ping, Enter VR & Menu HUD */}
             {viewport.isDesktop ? (
                 <Stack
                     className="fixed top-4 left-1/2 -translate-x-1/2 z-30 items-center pointer-events-auto"
                     direction={"row"}
-                    spacing={1.5}
+                    spacing={1.25}
                 >
                     <Chip
                         icon={<NetworkPing sx={{ color: `${pingColor} !important`, fontSize: 16 }} />}
@@ -314,6 +462,19 @@ export default function GameView() {
                         className={`${FONT_FAMILY} bg-zinc-900/85! text-zinc-100! outline-2 outline-zinc-700`}
                         sx={{ "& .MuiChip-label": { color: pingColor, fontWeight: 600 } }}
                     />
+                    <Tooltip title={isVRSupported ? "Enter WebXR VR (Quest 3 / Emulator)" : "Requires WebXR / Immersive Web Emulator"}>
+                        <Button
+                            size="small"
+                            variant="contained"
+                            startIcon={<ViewInAr className="size-4!" />}
+                            className={`${FONT_FAMILY} ${TEXT_COLOR} text-xs! normal-case! bg-purple-600! hover:bg-purple-500! outline-2! outline-purple-400!`}
+                            sx={{ boxShadow: `-3px 3px 0 ${purple[900]}` }}
+                            disableRipple
+                            onClick={handleEnterVR}
+                        >
+                            {isInVR ? "Exit VR" : "Enter VR"}
+                        </Button>
+                    </Tooltip>
                     <IconButton
                         size="small"
                         aria-label="Open match menu"
@@ -352,6 +513,14 @@ export default function GameView() {
                                     },
                                 }}
                             />
+                            <IconButton
+                                size="small"
+                                aria-label="Enter VR"
+                                className="size-9! bg-purple-700/90! outline-2! outline-purple-400!"
+                                onClick={handleEnterVR}
+                            >
+                                <ViewInAr className={`size-4! ${TEXT_COLOR}`} />
+                            </IconButton>
                             <IconButton
                                 size="small"
                                 aria-label="Toggle chat"
@@ -427,24 +596,27 @@ export default function GameView() {
                 </Box>
             )}
 
-            {/* Countdown Banner */}
-            {countDown >= 0 && phase !== "paused_disconnect" && phase !== "goal" && activeSession?.state && (
-                <Stack className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 items-center pointer-events-none" spacing={1}>
+            {/* Countdown Banner (2D DOM for non-VR) */}
+            {!isInVR && countDown >= 0 && phase !== "paused_disconnect" && phase !== "goal" && activeSession?.state && (
+                <Stack className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 items-center pointer-events-none" spacing={1.5}>
                     {countDown > 0 && (
-                        <Typography className={`${FONT_FAMILY} text-zinc-200 text-lg! sm:text-2xl! xl:text-3xl! tracking-widest uppercase`}>
-                            Point {round}
-                        </Typography>
+                        <Box className="px-5 py-1.5 rounded-full bg-zinc-950/85 backdrop-blur-xs outline-2 outline-zinc-700 shadow-lg">
+                            <Typography className={`${FONT_FAMILY} text-amber-300 text-base! sm:text-xl! xl:text-2xl! font-semibold! tracking-widest uppercase leading-none!`}>
+                                Round {round}
+                            </Typography>
+                        </Box>
                     )}
                     <Typography
-                        className={`${FONT_FAMILY} ${countDown === 0 ? "text-green-400" : "text-amber-400"} text-5xl! sm:text-7xl! xl:text-9xl! font-bold! text-shadow-lg! whitespace-nowrap`}
+                        className={`${FONT_FAMILY} ${countDown === 0 ? "text-green-400" : "text-amber-400"} text-5xl! sm:text-7xl! xl:text-9xl! font-bold! leading-none! whitespace-nowrap`}
+                        sx={{ textShadow: "0 4px 18px rgba(0, 0, 0, 0.85), 0 0 4px rgba(0, 0, 0, 0.9)" }}
                     >
                         {countDown === 0 ? "Start!" : countDown}
                     </Typography>
                 </Stack>
             )}
 
-            {/* Goal Celebration Banner */}
-            {phase === "goal" && lastGoalBy && (
+            {/* Goal Celebration Banner (2D DOM for non-VR) */}
+            {!isInVR && phase === "goal" && lastGoalBy && (
                 <Box className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-6 sm:px-10 py-3.5 sm:py-5 rounded-xl bg-zinc-950/85 outline-3 outline-zinc-700 pointer-events-none">
                     <Typography
                         className={`${FONT_FAMILY} ${lastGoalBy === "red" ? "text-red-500" : "text-blue-400"} text-2xl! sm:text-4xl! xl:text-6xl! font-bold! uppercase whitespace-nowrap`}
@@ -455,7 +627,7 @@ export default function GameView() {
             )}
 
             {/* Disconnect Pause / Reconnect Countdown Overlay */}
-            {phase === "paused_disconnect" && (
+            {!isInVR && phase === "paused_disconnect" && (
                 <Box className="fixed inset-0 z-40 flex items-center justify-center bg-zinc-950/70 backdrop-blur-xs p-4 pointer-events-auto">
                     <Stack
                         className="w-sm max-w-[90vw] p-6 sm:p-8 items-center text-center bg-zinc-900/95 outline-3 outline-amber-500/80 rounded-xl"
@@ -479,7 +651,7 @@ export default function GameView() {
             )}
 
             {/* In-Game Esc / Mobile Menu Overlay */}
-            {isEscMenuOpen && (
+            {!isInVR && isEscMenuOpen && (
                 <Box
                     className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/65 backdrop-blur-xs p-4 pointer-events-auto"
                     onClick={() => {
@@ -563,25 +735,56 @@ export default function GameView() {
                 </Box>
             )}
 
-            {/* 3D Arena Canvas */}
+            {/* 3D Arena Canvas with full WebXR support */}
             <Canvas className="w-full h-dvh! touch-none" camera={{ position: DEFAULT_CAMERA_POSITION, fov: 50 }} shadows>
-                <ambientLight intensity={1.8} />
-                <directionalLight position={[2, 4, 2]} intensity={1.2} castShadow />
-                <CameraControls
-                    ref={(node) => {
-                        cameraControlsRef.current = node;
-                        if (node && !isControlsReady) {
-                            setIsControlsReady(true);
-                        }
-                    }}
-                    smoothTime={CAMERA_TRANSITION_DURATION}
-                    enabled={false}
-                />
-                <DynamicGameScene
-                    onPingUpdate={setPingMs}
-                    isMenuOpen={isEscMenuOpen}
-                    isChatOpen={isChatDrawerOpen}
-                />
+                <XR store={store}>
+                    <ambientLight intensity={1.8} />
+                    <directionalLight position={[2, 4, 2]} intensity={1.2} castShadow />
+                    <CameraControls
+                        ref={(node) => {
+                            cameraControlsRef.current = node;
+                            if (node && !isControlsReady) {
+                                setIsControlsReady(true);
+                            }
+                        }}
+                        smoothTime={CAMERA_TRANSITION_DURATION}
+                        enabled={false}
+                    />
+                    <VRPlayerRig role={myRole} side={mySide} heightOffset={vrHeightOffset} />
+                    <DynamicGameScene
+                        onPingUpdate={setPingMs}
+                        isMenuOpen={isEscMenuOpen || isVRMenuOpen}
+                        isChatOpen={isChatDrawerOpen}
+                        onToggleVRMenu={() => setIsVRMenuOpen((prev) => !prev)}
+                    />
+                    <VRHud3D
+                        role={myRole}
+                        side={mySide}
+                        redName={redName}
+                        blueName={blueName}
+                        redScore={redScore}
+                        blueScore={blueScore}
+                        targetScore={targetScore}
+                        round={round}
+                        phase={phase}
+                        countDown={countDown}
+                        lastGoalBy={lastGoalBy}
+                        pingMs={pingMs}
+                        disconnectedPlayerName={disconnectedPlayerName}
+                        reconnectSecondsLeft={reconnectSecondsLeft}
+                        winnerSide={winnerSide}
+                        endReasonText={endReasonText}
+                        isMenuOpen={isVRMenuOpen}
+                        onToggleMenu={() => setIsVRMenuOpen((prev) => !prev)}
+                        vrHand={vrHand}
+                        onToggleHand={handleToggleVRHand}
+                        vrHeightOffset={vrHeightOffset}
+                        onAdjustHeight={handleAdjustVRHeight}
+                        onResetHeight={handleResetVRHeight}
+                        onExitVR={handleExitVR}
+                        onLeaveMatch={handleLeaveMatch}
+                    />
+                </XR>
             </Canvas>
 
             <Snackbar open={openAlert} {...SNACKBAR_COMMON_PROPS} onClose={handleCloseAlert}>

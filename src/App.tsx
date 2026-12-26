@@ -1,7 +1,7 @@
 import { createBrowserRouter, createRoutesFromElements, Route, RouterProvider } from "react-router-dom";
 import MenuLayout from "./layouts/MenuLayout";
 import MenuView from "./views/MenuView";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SettingContext } from "./contexts/SettingContext";
 import SessionView from "./views/SessionView";
 import { SessionContext } from "./contexts/SessionContext";
@@ -10,9 +10,9 @@ import type { IGameState } from "./interfaces/IGameState";
 import { GameLayout } from "./layouts/GameLayout";
 import GameView from "./views/GameView";
 import ResultView from "./views/ResultView";
-import { createXRStore } from "@react-three/xr";
-
-const store = createXRStore();
+import PracticeView from "./views/PracticeView";
+import { clampVRHeightOffset, xrStore, type VRHandPreference } from "./utils/vr";
+import { soundEngine } from "./utils/sound";
 
 export default function App() {
     const [masterVolume, setMasterVolume] = useState(() => {
@@ -44,9 +44,43 @@ export default function App() {
         }
         return stored === "true";
     });
+
+    const [vrHand, setVrHand] = useState<VRHandPreference>(() => {
+        const stored = localStorage.getItem("vr-hand");
+        return stored === "left" ? "left" : "right";
+    });
+
+    const [vrHeightOffset, setVrHeightOffset] = useState(() => {
+        const stored = Number(localStorage.getItem("vr-height-offset"));
+        return Number.isFinite(stored) ? clampVRHeightOffset(stored) : 0;
+    });
+
     const [vrMode, setVrMode] = useState(false);
     const [arMode, setArMode] = useState(false);
     const [activeSession, setActiveSession] = useState<Room<IGameState> | null>(null);
+    const masterVolumeRef = useRef(masterVolume);
+
+    useEffect(() => {
+        masterVolumeRef.current = masterVolume;
+    }, [masterVolume]);
+
+    // Preload static WAV audio assets and wire tactile UI click sound globally for interactive buttons
+    useEffect(() => {
+        soundEngine.preload();
+
+        const handleGlobalClick = (event: MouseEvent) => {
+            const target = event.target as HTMLElement | null;
+            if (!target) return;
+            const interactive = target.closest("button, [role='button'], [role='switch']") as HTMLButtonElement | null;
+            if (interactive && !interactive.disabled) {
+                soundEngine.unlock();
+                soundEngine.playUIClick(masterVolumeRef.current);
+            }
+        };
+
+        document.addEventListener("click", handleGlobalClick, true);
+        return () => document.removeEventListener("click", handleGlobalClick, true);
+    }, []);
 
     // Sync fullscreen state safely without crashing on initial mount or browser Esc exit
     useEffect(() => {
@@ -67,23 +101,20 @@ export default function App() {
         }
     }, [fullScreen]);
 
+    // Keep vrMode state synchronized with the actual WebXR session lifecycle
     useEffect(() => {
-        if (!vrMode) return;
-        const nav = navigator as Navigator & { xr?: unknown };
-        const promise = nav.xr ? store.enterVR() : Promise.reject(new Error("WebXR unavailable"));
-        promise.catch(() => {
-            setVrMode(false);
-        });
-    }, [vrMode]);
-
-    useEffect(() => {
-        if (!arMode) return;
-        const nav = navigator as Navigator & { xr?: unknown };
-        const promise = nav.xr ? store.enterAR() : Promise.reject(new Error("WebXR unavailable"));
-        promise.catch(() => {
-            setArMode(false);
-        });
-    }, [arMode]);
+        const syncXRState = () => {
+            const mode = xrStore.getState().mode;
+            setVrMode(mode === "immersive-vr");
+            setArMode(mode === "immersive-ar");
+        };
+        const unsubStore = xrStore.subscribe(syncXRState);
+        const unsubEnd = xrStore.onSessionEnd(syncXRState);
+        return () => {
+            unsubStore();
+            unsubEnd();
+        };
+    }, []);
 
     const browserRouter = useMemo(
         () =>
@@ -94,6 +125,7 @@ export default function App() {
                             <Route index element={<MenuView />} />
                             <Route path={"session/:reconnectionToken"} element={<SessionView />} />
                         </Route>
+                        <Route path={"practice"} element={<PracticeView />} />
                         <Route element={<GameLayout />}>
                             <Route path={"game/:reconnectionToken"} element={<GameView />} />
                             <Route path={"game/result"} element={<ResultView />} />
@@ -118,9 +150,13 @@ export default function App() {
                     setTouchOffset,
                     vrMode,
                     setVrMode,
+                    vrHand,
+                    setVrHand,
+                    vrHeightOffset,
+                    setVrHeightOffset,
                     arMode,
                     setArMode,
-                    store,
+                    store: xrStore,
                 }}
             >
                 <RouterProvider router={browserRouter} />

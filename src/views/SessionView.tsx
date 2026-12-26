@@ -184,10 +184,10 @@ export default function SessionView() {
     return (
         <>
             {useTwoColumnLayout ? (
-                <Stack className="w-full h-dvh justify-between items-center" direction={"row"}>
+                <Stack className="w-full h-dvh justify-between items-stretch overflow-hidden" direction={"row"}>
                     <SessionControlPanel />
                     <Box
-                        className="relative h-full"
+                        className="relative h-full flex flex-col"
                         component={motion.div}
                         initial={{ opacity: 0, x: 40 }}
                         whileInView={{ opacity: 1, x: 0 }}

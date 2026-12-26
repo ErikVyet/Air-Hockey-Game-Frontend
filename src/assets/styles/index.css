@@ -34,3 +34,12 @@ body,
     padding-left: 1rem;
     padding-right: calc(1rem + env(safe-area-inset-right, 0px));
 }
+
+.no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}

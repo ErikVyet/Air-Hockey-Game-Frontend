@@ -34,6 +34,8 @@ import type {
     PlayerSide,
 } from "../../physics/types";
 import { soundEngine } from "../../utils/sound";
+import { useVRStrikerInput } from "../../hooks/useVRStrikerInput";
+import VRArenaEnvironment from "../vr/VRArenaEnvironment";
 
 const TABLE_PLANE = new Plane(new Vector3(0, 1, 0), -TABLE_SURFACE_Y);
 const INTERP_DELAY_MS = 35;
@@ -68,12 +70,14 @@ type DynamicGameSceneProps = {
     onPingUpdate?: (rttMs: number) => void;
     isMenuOpen?: boolean;
     isChatOpen?: boolean;
+    onToggleVRMenu?: () => void;
 };
 
 export function DynamicGameScene({
     onPingUpdate,
     isMenuOpen = false,
     isChatOpen = false,
+    onToggleVRMenu,
 }: DynamicGameSceneProps) {
     const settingContext = useContext(SettingContext);
     const sessionContext = useContext(SessionContext);
@@ -82,11 +86,23 @@ export function DynamicGameScene({
     const fps = settingContext?.fps ?? 60;
     const masterVolume = settingContext?.masterVolume ?? 100;
     const touchOffset = settingContext?.touchOffset ?? true;
+    const vrHand = settingContext?.vrHand ?? "right";
+    const setVrHand = settingContext?.setVrHand;
     const activeSession = sessionContext?.activeSession ?? null;
+
+    const { isVR, sampleVRTarget, pulseHaptics } = useVRStrikerInput({
+        preferredHand: vrHand,
+        onSelectHand: (hand) => {
+            setVrHand?.(hand);
+            localStorage.setItem("vr-hand", hand);
+        },
+        onToggleMenu: onToggleVRMenu,
+    });
 
     const redMeshRef = useRef<Mesh>(null);
     const blueMeshRef = useRef<Mesh>(null);
     const puckMeshRef = useRef<Mesh>(null);
+    const vrAimRingRef = useRef<Mesh>(null);
     const planeHitRef = useRef<Vector3>(new Vector3());
 
     // Authoritative / predicted simulation state (zero React state inside 60fps loop)
@@ -114,6 +130,7 @@ export function DynamicGameScene({
     const touchOffsetRef = useRef<boolean>(touchOffset);
     const isOverlayBlockingInputRef = useRef<boolean>(isMenuOpen || isChatOpen);
     const onPingUpdateRef = useRef(onPingUpdate);
+    const pulseHapticsRef = useRef(pulseHaptics);
 
     useEffect(() => {
         masterVolumeRef.current = masterVolume;
@@ -121,7 +138,8 @@ export function DynamicGameScene({
         touchOffsetRef.current = touchOffset;
         isOverlayBlockingInputRef.current = isMenuOpen || isChatOpen;
         onPingUpdateRef.current = onPingUpdate;
-    }, [fps, isChatOpen, isMenuOpen, masterVolume, onPingUpdate, touchOffset]);
+        pulseHapticsRef.current = pulseHaptics;
+    }, [fps, isChatOpen, isMenuOpen, masterVolume, onPingUpdate, pulseHaptics, touchOffset]);
 
     // Track real pointer/touch events on the canvas so strikers never fly to default (0, 0) center
     useEffect(() => {
@@ -279,7 +297,6 @@ export function DynamicGameScene({
                 return;
             }
 
-            // Reconcile active player's local predicted state against authoritative server snapshot
             const local = localPhysicsRef.current;
 
             // 1. Own striker soft reconciliation
@@ -348,11 +365,12 @@ export function DynamicGameScene({
         };
 
         const handlePhysicsEvent = (evt: PhysicsEventPayload) => {
+            if (!evt) return;
             const vol = masterVolumeRef.current;
-            if (!evt || vol <= 0) return;
 
             if (evt.type === "goal") {
-                soundEngine.playGoal(vol);
+                if (vol > 0) soundEngine.playGoal(vol);
+                pulseHapticsRef.current(0.85, 220, true);
                 return;
             }
 
@@ -364,7 +382,9 @@ export function DynamicGameScene({
                 ) {
                     return;
                 }
-                soundEngine.playCollision(evt.kind, evt.intensity ?? 0.5, vol);
+                if (vol > 0) {
+                    soundEngine.playCollision(evt.kind, evt.intensity ?? 0.5, vol);
+                }
             }
         };
 
@@ -415,56 +435,79 @@ export function DynamicGameScene({
         };
     }, [activeSession]);
 
-    useFrame(({ raycaster, camera }, delta) => {
+    useFrame(({ raycaster, camera }, delta, frame) => {
         const dt = Math.min(delta, 0.05);
         const mySide = controlledSideRef.current;
         const phase = phaseRef.current;
         const local = localPhysicsRef.current;
         const now = performance.now();
 
+        let showAimRing = false;
+        let aimRingX = 0;
+        let aimRingZ = 0;
+
         if (mySide && activeSession) {
-            const canTrackPointer =
-                phase === "playing" &&
-                !isOverlayBlockingInputRef.current &&
-                !document.hidden &&
-                hasValidPointerRef.current &&
-                (lastPointerTypeRef.current !== "touch" || isTouchingRef.current);
+            let nextTargetX: number | null = null;
+            let nextTargetZ: number | null = null;
 
-            // 1. Update local striker target only when the player has real pointer/touch input
-            if (canTrackPointer) {
-                raycaster.setFromCamera(pointerNdcRef.current, camera);
-                const hit = raycaster.ray.intersectPlane(TABLE_PLANE, planeHitRef.current);
-                if (hit) {
-                    let targetZ = hit.z;
-                    if (lastPointerTypeRef.current === "touch" && touchOffsetRef.current) {
-                        // Shift striker slightly ahead of fingertip toward center line to prevent finger occlusion
-                        targetZ += mySide === "red" ? -TOUCH_STRIKER_OFFSET_Z : TOUCH_STRIKER_OFFSET_Z;
-                    }
-
-                    const clamped = setStrikerTarget(local, mySide, hit.x, targetZ);
-
-                    const sendIntervalMs = 1000 / clamp(fpsRef.current, 30, 120);
-                    const movedEnough =
-                        !Number.isFinite(lastSentPosRef.current.x) ||
-                        Math.hypot(clamped.x - lastSentPosRef.current.x, clamped.z - lastSentPosRef.current.z) > 0.0008;
-
-                    if (
-                        now - lastInputSentAtRef.current >= sendIntervalMs &&
-                        (movedEnough || now - lastInputSentAtRef.current >= 50)
-                    ) {
-                        lastInputSentAtRef.current = now;
-                        lastSentPosRef.current.x = clamped.x;
-                        lastSentPosRef.current.z = clamped.z;
-                        inputSeqRef.current++;
-                        try {
-                            activeSession.send(SessionMessage.STRIKER_INPUT, {
-                                seq: inputSeqRef.current,
-                                x: clamped.x,
-                                z: clamped.z,
-                            });
-                        } catch {
-                            // Ignore send errors on closing socket
+            if (isVR) {
+                if (phase === "playing" && !isOverlayBlockingInputRef.current) {
+                    const vrSample = sampleVRTarget(frame);
+                    if (vrSample) {
+                        nextTargetX = vrSample.x;
+                        nextTargetZ = vrSample.z;
+                        if (vrSample.mode === "raycast") {
+                            showAimRing = true;
                         }
+                    }
+                }
+            } else {
+                const canTrackPointer =
+                    phase === "playing" &&
+                    !isOverlayBlockingInputRef.current &&
+                    !document.hidden &&
+                    hasValidPointerRef.current &&
+                    (lastPointerTypeRef.current !== "touch" || isTouchingRef.current);
+
+                if (canTrackPointer) {
+                    raycaster.setFromCamera(pointerNdcRef.current, camera);
+                    const hit = raycaster.ray.intersectPlane(TABLE_PLANE, planeHitRef.current);
+                    if (hit) {
+                        nextTargetX = hit.x;
+                        nextTargetZ = hit.z;
+                        if (lastPointerTypeRef.current === "touch" && touchOffsetRef.current) {
+                            nextTargetZ += mySide === "red" ? -TOUCH_STRIKER_OFFSET_Z : TOUCH_STRIKER_OFFSET_Z;
+                        }
+                    }
+                }
+            }
+
+            if (nextTargetX !== null && nextTargetZ !== null) {
+                const clamped = setStrikerTarget(local, mySide, nextTargetX, nextTargetZ);
+                aimRingX = clamped.x;
+                aimRingZ = clamped.z;
+
+                const sendIntervalMs = 1000 / clamp(fpsRef.current, 30, 120);
+                const movedEnough =
+                    !Number.isFinite(lastSentPosRef.current.x) ||
+                    Math.hypot(clamped.x - lastSentPosRef.current.x, clamped.z - lastSentPosRef.current.z) > 0.0008;
+
+                if (
+                    now - lastInputSentAtRef.current >= sendIntervalMs &&
+                    (movedEnough || now - lastInputSentAtRef.current >= 50)
+                ) {
+                    lastInputSentAtRef.current = now;
+                    lastSentPosRef.current.x = clamped.x;
+                    lastSentPosRef.current.z = clamped.z;
+                    inputSeqRef.current++;
+                    try {
+                        activeSession.send(SessionMessage.STRIKER_INPUT, {
+                            seq: inputSeqRef.current,
+                            x: clamped.x,
+                            z: clamped.z,
+                        });
+                    } catch {
+                        // Ignore send errors on closing socket
                     }
                 }
             }
@@ -505,6 +548,7 @@ export function DynamicGameScene({
                         recentLocalHitUntilRef.current = now + hitHoldMs;
                         lastLocalHitSoundAtRef.current = now;
                         soundEngine.playCollision("striker", col.intensity, masterVolumeRef.current);
+                        pulseHapticsRef.current(Math.max(0.28, col.intensity), 45, false);
                         break;
                     }
                 }
@@ -557,14 +601,26 @@ export function DynamicGameScene({
         if (blueMeshRef.current) {
             blueMeshRef.current.position.set(local.blueStriker.x, STRIKER_Y, local.blueStriker.z);
         }
+        if (vrAimRingRef.current) {
+            vrAimRingRef.current.visible = showAimRing;
+            if (showAimRing) {
+                vrAimRingRef.current.position.set(aimRingX, TABLE_SURFACE_Y + 0.004, aimRingZ);
+            }
+        }
     });
 
     return (
         <group>
-            <HockeyTable />
+            <VRArenaEnvironment />
+            <HockeyTable showLegs={isVR} />
             <Striker ref={redMeshRef} name={RED_STRIKER_NAME} position={RED_STRIKER_INITIAL_POSITION} color={"red"} />
             <Striker ref={blueMeshRef} name={BLUE_STRIKER_NAME} position={BLUE_STRIKER_INITIAL_POSITION} color={"blue"} />
             <Puck ref={puckMeshRef} position={PUCK_INITIAL_POSITION} />
+            {/* Subtle VR Raycast Target Indicator on Table */}
+            <mesh ref={vrAimRingRef} visible={false} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.078, 0.092, 32]} />
+                <meshBasicMaterial color="#a855f7" opacity={0.75} transparent />
+            </mesh>
         </group>
     );
 }

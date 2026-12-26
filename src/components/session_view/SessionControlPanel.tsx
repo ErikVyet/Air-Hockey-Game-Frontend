@@ -14,6 +14,7 @@ import { MenuAction } from "../../enums/MenuAction";
 import { SessionMessage } from "../../enums/SessionMessage";
 import { motion } from "motion/react";
 import CustomDialogWithTextField from "../common/CustomDialogWithTextField";
+import FadeScrollArea from "../common/FadeScrollArea";
 
 type SessionControlPanelProps = {
     embedded?: boolean;
@@ -134,90 +135,89 @@ export default function SessionControlPanel({ embedded = false }: SessionControl
     };
 
     const panelBody = (
-        <Stack
-            className="size-full min-h-0 min-w-0 justify-between items-center overflow-y-auto overflow-x-hidden touch-pan-y pl-2.5 pr-1.5 pt-1 pb-2.5"
-            spacing={embedded ? 2.5 : 3}
-        >
-            <Stack className="w-full min-w-0" spacing={embedded ? 2.5 : 3}>
-                <CustomTextField value={sessionName} color={"zinc"} type={"text"} label={"Session Name"} readOnly onChange={() => {}} />
-                <Stack className="w-full justify-center items-center gap-2.5">
-                    <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-base! sm:text-xl! font-semibold! self-start`}>
-                        Players
-                    </Typography>
-                    <List className="w-full p-2.5! sm:p-3! rounded-lg outline-3 outline-zinc-500" sx={{ boxShadow: `-6px 6px 0 ${grey[700]}` }}>
-                        {players.map((player, index) => (
-                            <ListItem
-                                className={`min-h-14 sm:min-h-15 pr-2.5 sm:pr-3 gap-2 ${(index < players.length - 1 || players.length < 2) && "mb-2.5! sm:mb-3!"} justify-between! bg-zinc-800/80 rounded-md overflow-hidden`}
-                                key={player.sessionId}
-                                disablePadding
-                                disableGutters
-                            >
-                                <Stack className="min-w-0 flex-1 self-stretch items-center" direction={"row"} spacing={1.25}>
-                                    <Box className={`w-3.5 sm:w-5 self-stretch shrink-0 ${player.isReady ? "bg-green-500" : "bg-red-500"}`} />
-                                    <Typography className={`min-w-0 truncate ${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-base!`}>
-                                        {player.name}
-                                    </Typography>
-                                    {activeSession?.sessionId === player.sessionId && (
-                                        <Tooltip title={"Change your name"} placement={"top"} arrow>
-                                            <IconButton size={"small"} disableRipple onClick={handleOpenNameDialog}>
-                                                <EditOutlined className={`size-4! ${TEXT_COLOR}`} />
+        <Stack className="size-full min-h-0 min-w-0 justify-between overflow-hidden" spacing={2}>
+            <FadeScrollArea fadeSize={32} className="pl-2.5 pr-1.5 py-1.5">
+                <Stack className="w-full min-w-0 pb-2" spacing={embedded ? 2.5 : 3}>
+                    <CustomTextField value={sessionName} color={"zinc"} type={"text"} label={"Session Name"} readOnly onChange={() => {}} />
+                    <Stack className="w-full justify-center items-center gap-2.5">
+                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-base! sm:text-xl! font-semibold! self-start`}>
+                            Players
+                        </Typography>
+                        <List className="w-full p-2.5! sm:p-3! rounded-lg outline-3 outline-zinc-500" sx={{ boxShadow: `-6px 6px 0 ${grey[700]}` }}>
+                            {players.map((player, index) => (
+                                <ListItem
+                                    className={`min-h-14 sm:min-h-15 pr-2.5 sm:pr-3 gap-2 ${(index < players.length - 1 || players.length < 2) && "mb-2.5! sm:mb-3!"} justify-between! bg-zinc-800/80 rounded-md overflow-hidden`}
+                                    key={player.sessionId}
+                                    disablePadding
+                                    disableGutters
+                                >
+                                    <Stack className="min-w-0 flex-1 self-stretch items-center" direction={"row"} spacing={1.25}>
+                                        <Box className={`w-3.5 sm:w-5 self-stretch shrink-0 ${player.isReady ? "bg-green-500" : "bg-red-500"}`} />
+                                        <Typography className={`min-w-0 truncate ${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-base!`}>
+                                            {player.name}
+                                        </Typography>
+                                        {activeSession?.sessionId === player.sessionId && (
+                                            <Tooltip title={"Change your name"} placement={"top"} arrow>
+                                                <IconButton size={"small"} disableRipple onClick={handleOpenNameDialog}>
+                                                    <EditOutlined className={`size-4! ${TEXT_COLOR}`} />
+                                                </IconButton>
+                                            </Tooltip>
+                                        )}
+                                        {player.isHost && (
+                                            <Typography className={`shrink-0 ${FONT_FAMILY} text-xs! sm:text-sm! font-semibold! text-green-500!`}>
+                                                (Host)
+                                            </Typography>
+                                        )}
+                                        {!player.isHost && player.isReady && (
+                                            <Typography className={`shrink-0 ${FONT_FAMILY} text-xs! sm:text-sm! font-semibold! text-green-500!`}>
+                                                Ready
+                                            </Typography>
+                                        )}
+                                    </Stack>
+                                    {isHost && !player.isHost && (
+                                        <Button
+                                            className={`shrink-0 min-h-9! px-2.5! py-1! ${FONT_FAMILY} ${TEXT_COLOR} text-xs! bg-red-500! outline-2! outline-red-800!`}
+                                            variant={"contained"}
+                                            sx={{ boxShadow: `-3px 3px 0 ${red[400]}` }}
+                                            disableRipple
+                                            onClick={() => handleKickPlayer(player.sessionId)}
+                                        >
+                                            Kick
+                                        </Button>
+                                    )}
+                                </ListItem>
+                            ))}
+                            {players.length < 2 && (
+                                <ListItem className="min-h-14 sm:min-h-15 pr-2.5 sm:pr-3! justify-between! bg-zinc-800/80 rounded-md overflow-hidden" disablePadding disableGutters>
+                                    <Stack className="self-stretch items-center" direction={"row"} spacing={1.25}>
+                                        <Box className="w-3.5 sm:w-5 self-stretch shrink-0 bg-zinc-500" />
+                                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-base!`}>
+                                            Waiting for player...
+                                        </Typography>
+                                    </Stack>
+                                    {sessionViewport === SessionViewport.SPECTATOR && (
+                                        <Tooltip title={"Change to player"} placement={"right"}>
+                                            <IconButton className="bg-zinc-900! outline-2! outline-zinc-500!" size={"small"} onClick={handleChangeToPlayer}>
+                                                <SwapHoriz className={`size-5! ${TEXT_COLOR}`} />
                                             </IconButton>
                                         </Tooltip>
                                     )}
-                                    {player.isHost && (
-                                        <Typography className={`shrink-0 ${FONT_FAMILY} text-xs! sm:text-sm! font-semibold! text-green-500!`}>
-                                            (Host)
-                                        </Typography>
-                                    )}
-                                    {!player.isHost && player.isReady && (
-                                        <Typography className={`shrink-0 ${FONT_FAMILY} text-xs! sm:text-sm! font-semibold! text-green-500!`}>
-                                            Ready
-                                        </Typography>
-                                    )}
-                                </Stack>
-                                {isHost && !player.isHost && (
-                                    <Button
-                                        className={`shrink-0 min-h-9! px-2.5! py-1! ${FONT_FAMILY} ${TEXT_COLOR} text-xs! bg-red-500! outline-2! outline-red-800!`}
-                                        variant={"contained"}
-                                        sx={{ boxShadow: `-3px 3px 0 ${red[400]}` }}
-                                        disableRipple
-                                        onClick={() => handleKickPlayer(player.sessionId)}
-                                    >
-                                        Kick
-                                    </Button>
-                                )}
-                            </ListItem>
-                        ))}
-                        {players.length < 2 && (
-                            <ListItem className="min-h-14 sm:min-h-15 pr-2.5 sm:pr-3! justify-between! bg-zinc-800/80 rounded-md overflow-hidden" disablePadding disableGutters>
-                                <Stack className="self-stretch items-center" direction={"row"} spacing={1.25}>
-                                    <Box className="w-3.5 sm:w-5 self-stretch shrink-0 bg-zinc-500" />
-                                    <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-base!`}>
-                                        Waiting for player...
-                                    </Typography>
-                                </Stack>
-                                {sessionViewport === SessionViewport.SPECTATOR && (
-                                    <Tooltip title={"Change to player"} placement={"right"}>
-                                        <IconButton className="bg-zinc-900! outline-2! outline-zinc-500!" size={"small"} onClick={handleChangeToPlayer}>
-                                            <SwapHoriz className={`size-5! ${TEXT_COLOR}`} />
-                                        </IconButton>
-                                    </Tooltip>
-                                )}
-                            </ListItem>
-                        )}
-                    </List>
+                                </ListItem>
+                            )}
+                        </List>
+                    </Stack>
+                    <CustomSlider
+                        value={maxRounds}
+                        range={[3, 10]}
+                        color={"zinc"}
+                        label={"Target Score (First to)"}
+                        readOnly={!isHost}
+                        onChange={handleMaxRoundsChange}
+                        onChangeCommitted={handleMaxRoundsChangeCommitted}
+                    />
                 </Stack>
-                <CustomSlider
-                    value={maxRounds}
-                    range={[3, 10]}
-                    color={"zinc"}
-                    label={"Target Score (First to)"}
-                    readOnly={!isHost}
-                    onChange={handleMaxRoundsChange}
-                    onChangeCommitted={handleMaxRoundsChangeCommitted}
-                />
-            </Stack>
-            <Stack className="w-full justify-between pt-1 pb-1" direction={"row"} spacing={2}>
+            </FadeScrollArea>
+            <Stack className="shrink-0 w-full justify-between pl-2.5 pr-1.5 pt-1 pb-2" direction={"row"} spacing={2}>
                 {activeSession &&
                     sessionViewport !== SessionViewport.SPECTATOR &&
                     (isHost ? (
@@ -257,11 +257,11 @@ export default function SessionControlPanel({ embedded = false }: SessionControl
     return (
         <>
             {embedded ? (
-                <Box className="size-full min-h-0">{panelBody}</Box>
+                <Box className="size-full min-h-0 overflow-hidden">{panelBody}</Box>
             ) : (
-                <Box className="w-full md:w-md lg:w-lg h-full p-4 md:p-5 lg:p-10">
+                <Box className="w-full md:w-md lg:w-lg h-full p-4 md:p-5 lg:p-10 overflow-hidden">
                     <Box
-                        className="size-full p-5 sm:p-6 rounded-lg bg-zinc-900/75 backdrop-blur-xs outline-3 outline-zinc-800"
+                        className="size-full p-4 sm:p-5 rounded-lg bg-zinc-900/75 backdrop-blur-xs outline-3 outline-zinc-800 overflow-hidden"
                         sx={{ boxShadow: `-10px 10px 0 ${grey[800]}` }}
                         component={motion.div}
                         initial={{ opacity: 0, x: -40 }}
