@@ -1,340 +1,461 @@
-import { Physics, RapierRigidBody, type CollisionEnterPayload } from "@react-three/rapier";
 import HockeyTable from "./HockeyTable";
 import Striker from "./Striker";
 import Puck from "./Puck";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { SessionContext } from "../../contexts/SessionContext";
-import { Box3, MathUtils, Mesh, Vector3 } from "three";
-import { BLUE_GOAL, BLUE_STRIKER_INITIAL_POSITION, BLUE_STRIKER_NAME, CAMERA_TRANSITION_DURATION, PHYSIC_TIME_STEP, POINTER_OFFSET_Z, PUCK_INITIAL_POSITION, RED_GOAL, RED_STRIKER_INITIAL_POSITION, RED_STRIKER_NAME, STRIKER_SPEED_MULTIPLIER } from "../../constants/scene";
+import { Mesh, Plane, Vector3 } from "three";
+import {
+    BLUE_STRIKER_INITIAL_POSITION,
+    BLUE_STRIKER_NAME,
+    PUCK_INITIAL_POSITION,
+    RED_STRIKER_INITIAL_POSITION,
+    RED_STRIKER_NAME,
+} from "../../constants/scene";
 import { SessionMessage } from "../../enums/SessionMessage";
 import { SettingContext } from "../../contexts/SettingContext";
 import type { IRestoreStatePayload } from "../../interfaces/IRestoreStatePayload";
-import { useNavigate } from "react-router-dom";
+import type { IGameState, MatchPhase } from "../../interfaces/IGameState";
+import {
+    PUCK_Y,
+    STRIKER_Y,
+    TABLE_SURFACE_Y,
+} from "../../physics/constants";
+import {
+    clamp,
+    clampStrikerPosition,
+    createInitialPhysicsState,
+    setStrikerTarget,
+    stepPhysics,
+} from "../../physics/engine";
+import type {
+    PhysicsSnapshotPayload,
+    PhysicsState2D,
+    PlayerSide,
+} from "../../physics/types";
+import { soundEngine } from "../../utils/sound";
+
+const TABLE_PLANE = new Plane(new Vector3(0, 1, 0), -TABLE_SURFACE_Y);
+const INTERP_DELAY_MS = 35;
+const MAX_SNAPSHOT_BUFFER = 8;
+
+type TimedSnapshot = {
+    receivedAt: number;
+    data: PhysicsSnapshotPayload;
+};
+
+type PhysicsEventPayload = {
+    type: "collision" | "goal" | "nudge";
+    kind?: "wall" | "striker" | "post";
+    side?: PlayerSide;
+    intensity?: number;
+    scoredBy?: PlayerSide;
+};
 
 export function FixedGameScene() {
     return (
-        <Physics>
+        <group>
             <HockeyTable />
             <Striker position={BLUE_STRIKER_INITIAL_POSITION} color={"blue"} />
             <Striker position={RED_STRIKER_INITIAL_POSITION} color={"red"} />
-            <Puck type={"dynamic"}/>
-        </Physics>
+            <Puck position={PUCK_INITIAL_POSITION} />
+        </group>
     );
 }
 
-export function DynamicGameScene() {
+type DynamicGameSceneProps = {
+    onPingUpdate?: (rttMs: number) => void;
+    isMenuOpen?: boolean;
+};
+
+export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGameSceneProps) {
     const settingContext = useContext(SettingContext);
-    if (!settingContext) return null;
-    const { fps } = settingContext;
-
     const sessionContext = useContext(SessionContext);
-    if (!sessionContext) return null;
-    const { activeSession } = sessionContext;
 
-    const navigate = useNavigate();
+    const fps = settingContext?.fps ?? 60;
+    const masterVolume = settingContext?.masterVolume ?? 100;
+    const activeSession = sessionContext?.activeSession ?? null;
 
-    const redStrikerRef = useRef<RapierRigidBody>(null!);
-    const blueStrikerRef = useRef<RapierRigidBody>(null!);
-    const puckRef = useRef<RapierRigidBody>(null!);
-    const boxRef = useRef<Box3>(new Box3());
-    const tableSurfaceRef = useRef<Mesh>(null!);
-    const targetPuckPositionRef = useRef<Vector3>(new Vector3());
-    const targetStrikerPositionRef = useRef<Vector3>(new Vector3());
-    const targetRedStrikerPositionRef = useRef<Vector3>(new Vector3());
-    const targetBlueStrikerPositionRef = useRef<Vector3>(new Vector3());
+    const redMeshRef = useRef<Mesh>(null);
+    const blueMeshRef = useRef<Mesh>(null);
+    const puckMeshRef = useRef<Mesh>(null);
+    const planeHitRef = useRef<Vector3>(new Vector3());
 
-    const [controlledStriker, setControlledStriker] = useState<"none" | "red" | "blue">("none");
-    const [countDown, setCountDown] = useState(5);
-    const [isInitialized, setIsInitialized] = useState(false);
+    // Authoritative / predicted simulation state (zero React state inside 60fps loop)
+    const localPhysicsRef = useRef<PhysicsState2D>(createInitialPhysicsState("center"));
+    const scratchPhysicsRef = useRef<PhysicsState2D>(createInitialPhysicsState("center"));
+    const snapshotBufferRef = useRef<TimedSnapshot[]>([]);
+    const latestSnapshotRef = useRef<TimedSnapshot | null>(null);
+
+    const controlledSideRef = useRef<PlayerSide | null>(null);
+    const phaseRef = useRef<MatchPhase>("countdown");
+    const rttMsRef = useRef<number>(40);
+    const inputSeqRef = useRef<number>(0);
+    const lastInputSentAtRef = useRef<number>(0);
+    const lastSentPosRef = useRef<{ x: number; z: number }>({ x: Number.NaN, z: Number.NaN });
+    const recentLocalHitUntilRef = useRef<number>(0);
+    const lastLocalHitSoundAtRef = useRef<number>(0);
+    const needsHardSnapRef = useRef<boolean>(true);
+    const masterVolumeRef = useRef<number>(masterVolume);
+    const fpsRef = useRef<number>(fps);
+    const isMenuOpenRef = useRef<boolean>(isMenuOpen);
+    const onPingUpdateRef = useRef(onPingUpdate);
+
+    useEffect(() => {
+        masterVolumeRef.current = masterVolume;
+        fpsRef.current = fps;
+        isMenuOpenRef.current = isMenuOpen;
+        onPingUpdateRef.current = onPingUpdate;
+    }, [fps, isMenuOpen, masterVolume, onPingUpdate]);
+
+    const applySnapshotHard = (snap: PhysicsSnapshotPayload) => {
+        const st = localPhysicsRef.current;
+        st.puck.x = snap.puck[0];
+        st.puck.z = snap.puck[1];
+        st.puck.vx = snap.puck[2];
+        st.puck.vz = snap.puck[3];
+
+        st.redStriker.x = snap.red[0];
+        st.redStriker.z = snap.red[1];
+        st.redStriker.vx = snap.red[2];
+        st.redStriker.vz = snap.red[3];
+        st.redTarget.x = snap.red[0];
+        st.redTarget.z = snap.red[1];
+
+        st.blueStriker.x = snap.blue[0];
+        st.blueStriker.z = snap.blue[1];
+        st.blueStriker.vx = snap.blue[2];
+        st.blueStriker.vz = snap.blue[3];
+        st.blueTarget.x = snap.blue[0];
+        st.blueTarget.z = snap.blue[1];
+
+        needsHardSnapRef.current = false;
+    };
 
     useEffect(() => {
         if (!activeSession) return;
 
-        handleUpdateControlledStriker();
+        const syncMetadataFromState = (state: IGameState) => {
+            phaseRef.current = (state.phase as MatchPhase) ?? "countdown";
+            const me = state.players?.get(activeSession.sessionId);
+            if (me?.role === "player" && (me.side === "red" || me.side === "blue")) {
+                controlledSideRef.current = me.side;
+            } else {
+                controlledSideRef.current = null;
+            }
+        };
 
-        const timeout = setTimeout(() => setIsInitialized(true), CAMERA_TRANSITION_DURATION * 100 + 1000);
+        if (activeSession.state) {
+            syncMetadataFromState(activeSession.state);
+        }
 
-        activeSession.onStateChange(state => {
-            // Update the count down
-            setCountDown(state.countDown);
+        const handleStateChange = (state: IGameState) => {
+            const prevPhase = phaseRef.current;
+            syncMetadataFromState(state);
+            if (prevPhase !== state.phase && (state.phase === "countdown" || state.phase === "paused_disconnect")) {
+                needsHardSnapRef.current = true;
+            }
+        };
 
-            // Update controlled striker
-            if (controlledStriker === "none") {
-                handleUpdateControlledStriker();
+        const handlePhysicsSnapshot = (snap: PhysicsSnapshotPayload) => {
+            const now = performance.now();
+            const entry: TimedSnapshot = { receivedAt: now, data: snap };
+            latestSnapshotRef.current = entry;
+
+            const buf = snapshotBufferRef.current;
+            buf.push(entry);
+            if (buf.length > MAX_SNAPSHOT_BUFFER) {
+                buf.shift();
             }
 
-            if (state.countDown > 0) return;
+            const mySide = controlledSideRef.current;
+            const phase = phaseRef.current;
 
-            // Update opponent's striker position
-            state.players.forEach(player => {
-                if (player.role !== "player" || player.sessionId === activeSession.sessionId) return;
-
-                if (player.isHost) {
-                    targetRedStrikerPositionRef.current.set(
-                        MathUtils.clamp(state.redStrikerPosition[0], -0.4, 0.4),
-                        state.redStrikerPosition[1],
-                        MathUtils.clamp(state.redStrikerPosition[2] - POINTER_OFFSET_Z, -POINTER_OFFSET_Z, 0.82 - POINTER_OFFSET_Z)
-                    );
-                } 
-                else {                
-                    targetBlueStrikerPositionRef.current.set(
-                        MathUtils.clamp(state.blueStrikerPosition[0], -0.4, 0.4),
-                        state.blueStrikerPosition[1],
-                        MathUtils.clamp(state.blueStrikerPosition[2] + POINTER_OFFSET_Z, POINTER_OFFSET_Z - 0.82, POINTER_OFFSET_Z)
-                    );
+            if (needsHardSnapRef.current || phase !== "playing" || !mySide) {
+                if (needsHardSnapRef.current || phase !== "playing") {
+                    applySnapshotHard(snap);
                 }
-            });
+                return;
+            }
 
-            return () => { clearTimeout(timeout); }
-        });
+            // Reconcile active player's local predicted state against authoritative server snapshot
+            const local = localPhysicsRef.current;
 
-        activeSession.onMessage(SessionMessage.NAVIGATE_TO_RESULT, () => {
-            activeSession.leave(true).then(() => {
-                let redName = "";
-                let blueName = "";
-                activeSession.state.players.forEach(player => {
-                    if (player.role !== "player") return;
+            // 1. Own striker soft reconciliation (prevents rubber-banding while preventing drift)
+            const srvMy = mySide === "red" ? snap.red : snap.blue;
+            const myBody = mySide === "red" ? local.redStriker : local.blueStriker;
+            const strikerErr = Math.hypot(srvMy[0] - myBody.x, srvMy[1] - myBody.z);
+            if (strikerErr > 0.25) {
+                myBody.x = srvMy[0];
+                myBody.z = srvMy[1];
+                myBody.vx = srvMy[2];
+                myBody.vz = srvMy[3];
+            } else if (strikerErr > 0.025) {
+                // Only gently nudge once our latest input has been processed
+                const acked = mySide === "red" ? snap.ackRed : snap.ackBlue;
+                const factor = acked >= inputSeqRef.current ? 0.28 : 0.10;
+                myBody.x += (srvMy[0] - myBody.x) * factor;
+                myBody.z += (srvMy[1] - myBody.z) * factor;
+            }
 
-                    if (player.isHost) {
-                        redName = player.name;
-                    }
-                    else {
-                        blueName = player.name;
-                    }
+            // 2. RTT-compensated authoritative puck prediction
+            const oneWaySec = clamp((rttMsRef.current * 0.5) / 1000, 0, 0.075);
+            const scratch = scratchPhysicsRef.current;
+            scratch.puck.x = snap.puck[0];
+            scratch.puck.z = snap.puck[1];
+            scratch.puck.vx = snap.puck[2];
+            scratch.puck.vz = snap.puck[3];
+            scratch.redStriker.x = snap.red[0];
+            scratch.redStriker.z = snap.red[1];
+            scratch.redStriker.vx = snap.red[2];
+            scratch.redStriker.vz = snap.red[3];
+            scratch.blueStriker.x = snap.blue[0];
+            scratch.blueStriker.z = snap.blue[1];
+            scratch.blueStriker.vx = snap.blue[2];
+            scratch.blueStriker.vz = snap.blue[3];
+
+            if (oneWaySec > 0.002) {
+                stepPhysics(scratch, oneWaySec, {
+                    detectGoals: false,
+                    enableAntiStuck: false,
+                    simulatePuck: true,
+                    simulateRed: false,
+                    simulateBlue: false,
                 });
-                navigate("/game/result", { replace: true, state: {
-                    redName, blueName,
-                    redScore: activeSession.state.redScore,
-                    blueScore: activeSession.state.blueScore
-                } });
-            }).catch(() => {
-                navigate("/", { replace: true });  
-            });   
-        });
+            }
 
-        activeSession.onMessage(SessionMessage.RESTORE_STATE, ({ redStrikerPosition, blueStrikerPosition, puckPosition }: IRestoreStatePayload) => {
-            const puck = puckRef.current;
-            const redStriker = redStrikerRef.current;
-            const blueStriker = blueStrikerRef.current;
-            if (!puck || !redStriker || !blueStriker) return;
+            const targetX = scratch.puck.x;
+            const targetZ = scratch.puck.z;
+            const targetVx = scratch.puck.vx;
+            const targetVz = scratch.puck.vz;
 
-            puck.setTranslation({ x: puckPosition[0], y: puckPosition[1], z: puckPosition[2] }, true);
-            redStriker.setTranslation({ x: redStrikerPosition[0], y: redStrikerPosition[1], z: redStrikerPosition[2] }, true);
-            blueStriker.setTranslation({ x: blueStrikerPosition[0], y: blueStrikerPosition[1], z: blueStrikerPosition[2] }, true);
-        });
+            const posErr = Math.hypot(targetX - local.puck.x, targetZ - local.puck.z);
+            const inLocalHitWindow = now < recentLocalHitUntilRef.current;
+
+            if (posErr > 0.30 && !inLocalHitWindow) {
+                local.puck.x = targetX;
+                local.puck.z = targetZ;
+                local.puck.vx = targetVx;
+                local.puck.vz = targetVz;
+            } else {
+                // During a fresh local hit, let local prediction lead smoothly until server confirmation returns
+                const posBlend = inLocalHitWindow ? 0.12 : posErr > 0.12 ? 0.5 : 0.32;
+                const velBlend = inLocalHitWindow ? 0.16 : 0.65;
+                local.puck.x += (targetX - local.puck.x) * posBlend;
+                local.puck.z += (targetZ - local.puck.z) * posBlend;
+                local.puck.vx += (targetVx - local.puck.vx) * velBlend;
+                local.puck.vz += (targetVz - local.puck.vz) * velBlend;
+            }
+        };
+
+        const handlePhysicsEvent = (evt: PhysicsEventPayload) => {
+            const vol = masterVolumeRef.current;
+            if (!evt || vol <= 0) return;
+
+            if (evt.type === "goal") {
+                soundEngine.playGoal(vol);
+                return;
+            }
+
+            if (evt.type === "collision" && evt.kind) {
+                // Skip duplicate sound if we already played this striker hit locally
+                if (
+                    evt.kind === "striker" &&
+                    evt.side === controlledSideRef.current &&
+                    performance.now() - lastLocalHitSoundAtRef.current < 160
+                ) {
+                    return;
+                }
+                soundEngine.playCollision(evt.kind, evt.intensity ?? 0.5, vol);
+            }
+        };
+
+        const handleRestoreState = (payload: IRestoreStatePayload) => {
+            if (payload?.snapshot) {
+                applySnapshotHard(payload.snapshot);
+            }
+        };
+
+        const handlePong = (payload: { clientTime?: number }) => {
+            if (typeof payload?.clientTime !== "number") return;
+            const sampleRtt = Math.max(0, Math.min(1000, performance.now() - payload.clientTime));
+            // Exponential moving average for stable RTT estimation
+            rttMsRef.current = rttMsRef.current * 0.7 + sampleRtt * 0.3;
+            onPingUpdateRef.current?.(Math.round(rttMsRef.current));
+        };
+
+        activeSession.onStateChange(handleStateChange);
+        const offSnapshot = activeSession.onMessage(SessionMessage.PHYSICS_SNAPSHOT, handlePhysicsSnapshot);
+        const offEvent = activeSession.onMessage(SessionMessage.PHYSICS_EVENT, handlePhysicsEvent);
+        const offRestore = activeSession.onMessage(SessionMessage.RESTORE_STATE, handleRestoreState);
+        const offPong = activeSession.onMessage(SessionMessage.PONG, handlePong);
+
+        // Periodic ping measurement
+        const sendPing = () => {
+            try {
+                activeSession.send(SessionMessage.PING, performance.now());
+            } catch {
+                // Ignore if socket is closing
+            }
+        };
+        sendPing();
+        const pingInterval = setInterval(sendPing, 1500);
+
+        const handleVisibilityChange = () => {
+            if (!document.hidden) {
+                needsHardSnapRef.current = true;
+            }
+        };
+        document.addEventListener("visibilitychange", handleVisibilityChange);
+
+        return () => {
+            clearInterval(pingInterval);
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
+            activeSession.onStateChange.remove(handleStateChange);
+            offSnapshot();
+            offEvent();
+            offRestore();
+            offPong();
+        };
     }, [activeSession]);
 
-    useEffect(() => {
-        if (controlledStriker === "none" || !isInitialized) return;
+    useFrame(({ raycaster, camera, pointer }, delta) => {
+        const dt = Math.min(delta, 0.05);
+        const mySide = controlledSideRef.current;
+        const phase = phaseRef.current;
+        const local = localPhysicsRef.current;
+        const now = performance.now();
 
-        const interval = setInterval(() => {
-            const redStriker = redStrikerRef.current;
-            const blueStriker = blueStrikerRef.current;
-            let position: [number, number, number] | undefined = undefined;
-            if (controlledStriker === "red" && redStriker) {
-                const redStrikerPosition = redStriker.translation();
-                position = [redStrikerPosition.x, redStrikerPosition.y, redStrikerPosition.z + POINTER_OFFSET_Z];
-            
-                const puck = puckRef.current;
-                if (puck) {
-                    const puckPosition = puck.translation();
-                    activeSession?.send(SessionMessage.UPDATE_PUCK, [puckPosition.x, puckPosition.y, puckPosition.z]);
+        if (mySide && activeSession) {
+            // 1. Update local striker target from ray-plane intersection when playing & menu closed
+            if (phase === "playing" && !isMenuOpenRef.current && !document.hidden) {
+                raycaster.setFromCamera(pointer, camera);
+                const hit = raycaster.ray.intersectPlane(TABLE_PLANE, planeHitRef.current);
+                if (hit) {
+                    const clamped = setStrikerTarget(local, mySide, hit.x, hit.z);
+
+                    const sendIntervalMs = 1000 / clamp(fpsRef.current, 30, 120);
+                    const movedEnough =
+                        !Number.isFinite(lastSentPosRef.current.x) ||
+                        Math.hypot(clamped.x - lastSentPosRef.current.x, clamped.z - lastSentPosRef.current.z) > 0.0008;
+
+                    if (now - lastInputSentAtRef.current >= sendIntervalMs && (movedEnough || now - lastInputSentAtRef.current >= 50)) {
+                        lastInputSentAtRef.current = now;
+                        lastSentPosRef.current.x = clamped.x;
+                        lastSentPosRef.current.z = clamped.z;
+                        inputSeqRef.current++;
+                        try {
+                            activeSession.send(SessionMessage.STRIKER_INPUT, {
+                                seq: inputSeqRef.current,
+                                x: clamped.x,
+                                z: clamped.z,
+                            });
+                        } catch {
+                            // Ignore send errors on closing socket
+                        }
+                    }
                 }
             }
-            else if (controlledStriker === "blue" && blueStriker) {
-                const blueStrikerPosition = blueStriker.translation();
-                position = [blueStrikerPosition.x, blueStrikerPosition.y, blueStrikerPosition.z - POINTER_OFFSET_Z];
+
+            // 2. Smoothly extrapolate/interpolate opponent striker from latest server snapshot
+            const latest = latestSnapshotRef.current;
+            const oppSide: PlayerSide = mySide === "red" ? "blue" : "red";
+            const oppBody = oppSide === "red" ? local.redStriker : local.blueStriker;
+            if (latest) {
+                const srvOpp = oppSide === "red" ? latest.data.red : latest.data.blue;
+                const ageSec = phase === "playing" ? clamp((now - latest.receivedAt) / 1000, 0, 0.05) : 0;
+                const predictedOpp = clampStrikerPosition(
+                    oppSide,
+                    srvOpp[0] + srvOpp[2] * ageSec,
+                    srvOpp[1] + srvOpp[3] * ageSec
+                );
+                const damp = 1 - Math.exp(-32 * dt);
+                oppBody.x += (predictedOpp.x - oppBody.x) * damp;
+                oppBody.z += (predictedOpp.z - oppBody.z) * damp;
+                oppBody.vx = srvOpp[2];
+                oppBody.vz = srvOpp[3];
             }
-            
-            if (position) {
-                activeSession?.send(SessionMessage.UPDATE_STRIKER, position);
+
+            // 3. Advance local client-side physics prediction (own striker + immediate puck hit response)
+            if (phase === "playing") {
+                const stepResult = stepPhysics(local, dt, {
+                    detectGoals: false,
+                    enableAntiStuck: false,
+                    simulatePuck: true,
+                    simulateRed: mySide === "red",
+                    simulateBlue: mySide === "blue",
+                });
+
+                // Detect immediate local striker hit on puck for zero-latency feel & instant audio
+                for (let i = 0; i < stepResult.collisions.length; i++) {
+                    const col = stepResult.collisions[i];
+                    if (col.kind === "striker" && col.side === mySide) {
+                        const hitHoldMs = clamp(rttMsRef.current + 30, 55, 160);
+                        recentLocalHitUntilRef.current = now + hitHoldMs;
+                        lastLocalHitSoundAtRef.current = now;
+                        soundEngine.playCollision("striker", col.intensity, masterVolumeRef.current);
+                        break;
+                    }
+                }
             }
-        }, Math.floor(1000 / fps));
+        } else {
+            // Spectator mode: silky-smooth buffered snapshot interpolation
+            const buf = snapshotBufferRef.current;
+            if (buf.length >= 2 && phase === "playing") {
+                const renderTime = now - INTERP_DELAY_MS;
+                let a = buf[0];
+                let b = buf[buf.length - 1];
 
-        return () => { clearInterval(interval); }
-    }, [activeSession, controlledStriker, fps, isInitialized]);
+                for (let i = 0; i < buf.length - 1; i++) {
+                    if (buf[i].receivedAt <= renderTime && buf[i + 1].receivedAt >= renderTime) {
+                        a = buf[i];
+                        b = buf[i + 1];
+                        break;
+                    }
+                }
 
-    useFrame(({ raycaster, camera, pointer }, delta) => {
-        if (countDown > 0 || !isInitialized || !activeSession?.state || activeSession?.state?.isPaused) return;
+                const span = b.receivedAt - a.receivedAt;
+                if (renderTime >= b.receivedAt) {
+                    // Mild forward extrapolation capped at 40ms
+                    const extraSec = clamp((renderTime - b.receivedAt) / 1000, 0, 0.04);
+                    local.puck.x = b.data.puck[0] + b.data.puck[2] * extraSec;
+                    local.puck.z = b.data.puck[1] + b.data.puck[3] * extraSec;
+                    local.redStriker.x = b.data.red[0] + b.data.red[2] * extraSec;
+                    local.redStriker.z = b.data.red[1] + b.data.red[3] * extraSec;
+                    local.blueStriker.x = b.data.blue[0] + b.data.blue[2] * extraSec;
+                    local.blueStriker.z = b.data.blue[1] + b.data.blue[3] * extraSec;
+                } else if (span > 0.001) {
+                    const t = clamp((renderTime - a.receivedAt) / span, 0, 1);
+                    local.puck.x = a.data.puck[0] + (b.data.puck[0] - a.data.puck[0]) * t;
+                    local.puck.z = a.data.puck[1] + (b.data.puck[1] - a.data.puck[1]) * t;
+                    local.redStriker.x = a.data.red[0] + (b.data.red[0] - a.data.red[0]) * t;
+                    local.redStriker.z = a.data.red[1] + (b.data.red[1] - a.data.red[1]) * t;
+                    local.blueStriker.x = a.data.blue[0] + (b.data.blue[0] - a.data.blue[0]) * t;
+                    local.blueStriker.z = a.data.blue[1] + (b.data.blue[1] - a.data.blue[1]) * t;
+                }
+            } else if (latestSnapshotRef.current) {
+                applySnapshotHard(latestSnapshotRef.current.data);
+            }
+        }
 
-        const tableSurface = tableSurfaceRef.current;
-        if (!tableSurface) return;
-
-        raycaster.setFromCamera(pointer, camera);
-        const intersection = raycaster.ray.intersectBox(boxRef.current.setFromObject(tableSurface), targetStrikerPositionRef.current);
-
-        handleUpdateControlledStrikerPosition(intersection);
-        handleUpdateOpponentStrikerPosition();
-        handleUpdatePuckPosition(delta);
-        
+        // Apply directly to Three.js meshes (zero React overhead)
+        if (puckMeshRef.current) {
+            puckMeshRef.current.position.set(local.puck.x, PUCK_Y, local.puck.z);
+        }
+        if (redMeshRef.current) {
+            redMeshRef.current.position.set(local.redStriker.x, STRIKER_Y, local.redStriker.z);
+        }
+        if (blueMeshRef.current) {
+            blueMeshRef.current.position.set(local.blueStriker.x, STRIKER_Y, local.blueStriker.z);
+        }
     });
 
-    const handleUpdateControlledStriker = () => {
-        if (!activeSession?.state?.players) return;
-
-        const player = activeSession.state.players.get(activeSession.sessionId);
-        if (player?.role === "player") {
-            setControlledStriker(player.isHost ? "red" : "blue");
-        }
-    };
-    const handleUpdateControlledStrikerPosition = (intersection: Vector3 | null) => {
-        const redStriker = redStrikerRef.current;
-        const blueStriker = blueStrikerRef.current;
-        if (!redStriker || !blueStriker || !activeSession?.state || activeSession?.state?.isPaused) return;
-        
-        if (controlledStriker === "red") {
-            if (intersection) {
-                const targetX = MathUtils.clamp(intersection.x, -0.4, 0.4);
-                const targetZ = MathUtils.clamp(intersection.z - POINTER_OFFSET_Z, -POINTER_OFFSET_Z, 0.82 - POINTER_OFFSET_Z);
-
-                const currentRedPosition = redStriker.translation();
-
-                const velocityX = (targetX - currentRedPosition.x) * STRIKER_SPEED_MULTIPLIER;
-                const velocityZ = (targetZ - currentRedPosition.z) * STRIKER_SPEED_MULTIPLIER;
-            
-                redStriker.setLinvel({ x: velocityX, y: 0, z: velocityZ }, true);
-            }
-            else {
-                redStriker.setLinvel({ x: 0, y: 0, z: 0 }, true);
-            }
-        }
-        else if (controlledStriker === "blue") {
-            if (intersection) {
-                const targetX = MathUtils.clamp(intersection.x, -0.4, 0.4);
-                const targetZ = MathUtils.clamp(intersection.z + POINTER_OFFSET_Z, POINTER_OFFSET_Z - 0.82, POINTER_OFFSET_Z);
-
-                const currentBluePosition = blueStriker.translation();
-
-                const velocityX = (targetX - currentBluePosition.x) * STRIKER_SPEED_MULTIPLIER;
-                const velocityZ = (targetZ - currentBluePosition.z) * STRIKER_SPEED_MULTIPLIER;
-
-                blueStriker.setLinvel({ x: velocityX, y: 0, z: velocityZ }, true);
-            }
-            else {
-                blueStriker.setLinvel({ x: 0, y: 0, z: 0 }, true);
-            }
-        }
-    };
-    const handleUpdateOpponentStrikerPosition = () => {
-        const blueStriker = blueStrikerRef.current;
-        const redStriker = redStrikerRef.current;
-
-        if (!blueStriker || !redStriker || !activeSession?.state || activeSession?.state?.isPaused) return;
-
-        if (controlledStriker === "red") {
-            const currentBluePosition = blueStriker.translation();
-            const targetBluePosition = targetBlueStrikerPositionRef.current;
-            const blueStrikerVelocityX = (targetBluePosition.x - currentBluePosition.x) * STRIKER_SPEED_MULTIPLIER;
-            const blueStrikerVelocityZ = (targetBluePosition.z - currentBluePosition.z) * STRIKER_SPEED_MULTIPLIER;
-            blueStriker.setLinvel({ x: blueStrikerVelocityX, y: 0, z: blueStrikerVelocityZ }, true);
-        }
-        else if (controlledStriker === "blue") {
-            const currentRedPosition = redStriker.translation();
-            const targetRedPosition = targetRedStrikerPositionRef.current;
-            const redStrikerVelocityX = (targetRedPosition.x - currentRedPosition.x) * STRIKER_SPEED_MULTIPLIER;
-            const redStrikerVelocityZ = (targetRedPosition.z - currentRedPosition.z) * STRIKER_SPEED_MULTIPLIER;
-            redStriker.setLinvel({ x: redStrikerVelocityX, y: 0, z: redStrikerVelocityZ }, true);
-        }
-        else {
-            const currentBluePosition = blueStriker.translation();
-            const targetBluePosition = targetBlueStrikerPositionRef.current;
-            const blueStrikerVelocityX = (targetBluePosition.x - currentBluePosition.x) * STRIKER_SPEED_MULTIPLIER;
-            const blueStrikerVelocityZ = (targetBluePosition.z - currentBluePosition.z) * STRIKER_SPEED_MULTIPLIER;
-            blueStriker.setLinvel({ x: blueStrikerVelocityX, y: 0, z: blueStrikerVelocityZ }, true);
-
-            const currentRedPosition = redStriker.translation();
-            const targetRedPosition = targetRedStrikerPositionRef.current;
-            const redStrikerVelocityX = (targetRedPosition.x - currentRedPosition.x) * STRIKER_SPEED_MULTIPLIER;
-            const redStrikerVelocityZ = (targetRedPosition.z - currentRedPosition.z) * STRIKER_SPEED_MULTIPLIER;
-            redStriker.setLinvel({ x: redStrikerVelocityX, y: 0, z: redStrikerVelocityZ }, true);
-        }
-    };
-    const handleUpdatePuckPosition = (delta: number) => {
-        const puck = puckRef.current;
-        if (!puck) return;
-
-        const puckPosition = activeSession?.state?.puckPosition;
-        if (controlledStriker !== "red" && puckPosition) {
-            targetPuckPositionRef.current.set(...puckPosition);
-            const puckCurrentPosition = puck.translation();
-
-            const targetX = MathUtils.damp(puckCurrentPosition.x, targetPuckPositionRef.current.x, 20, delta);
-            const targetZ = MathUtils.damp(puckCurrentPosition.z, targetPuckPositionRef.current.z, 20, delta);
-
-            puck.setNextKinematicTranslation({ x: targetX, y: targetPuckPositionRef.current.y, z: targetZ });
-        }
-    };
-    const handleResetStrikersVelocity = () => {
-        const redStriker = redStrikerRef.current;
-        const blueStriker = blueStrikerRef.current;
-        if (!redStriker || !blueStriker) return;
-
-        redStriker.setLinvel({ x: 0, y: 0, z: 0 }, true);
-        blueStriker.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    };
-    const handleResetStrikersPosition = () => {
-        const redStriker = redStrikerRef.current;
-        const blueStriker = blueStrikerRef.current;
-        if (!redStriker || !blueStriker) return;
-
-        targetRedStrikerPositionRef.current.set(...RED_STRIKER_INITIAL_POSITION);
-        redStriker.setTranslation(targetRedStrikerPositionRef.current, true);
-        redStriker.setLinvel({ x: 0, y: 0, z: 0 }, true);
-
-        targetBlueStrikerPositionRef.current.set(...BLUE_STRIKER_INITIAL_POSITION);
-        blueStriker.setTranslation(targetBlueStrikerPositionRef.current, true);
-        blueStriker.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    };
-    const handleResetPuckPosition = () => {
-        const puck = puckRef.current;
-        if (!puck) return;
-
-        targetPuckPositionRef.current.set(...PUCK_INITIAL_POSITION);
-        puck.setTranslation(targetPuckPositionRef.current, true);
-    }
-    const handleCollisionEnter = (payload: CollisionEnterPayload) => {
-        if (!activeSession?.state || (payload.other.rigidBodyObject?.name !== RED_GOAL && payload.other.rigidBodyObject?.name !== BLUE_GOAL)) return;
-
-        activeSession.send(SessionMessage.PAUSE_GAME);
-        handleResetStrikersVelocity();
-        if (controlledStriker === "red") {
-            const updateScoreTimeout = setTimeout(() => {
-                switch (payload.other.rigidBodyObject?.name) {
-                    case (RED_GOAL): {
-                        activeSession?.send(SessionMessage.UPDATE_SCORES, "blue");
-                        break;
-                    }
-                    case (BLUE_GOAL): {
-                        activeSession?.send(SessionMessage.UPDATE_SCORES, "red");
-                        break;
-                    }
-                }
-                return () => { clearTimeout(updateScoreTimeout); }
-            }, 300);
-        }
-
-        const timeout = setTimeout(() => {
-            if (activeSession.state.round === activeSession.state.maxRounds) {
-                activeSession.send(SessionMessage.NAVIGATE_TO_RESULT);
-            }
-            else {
-                activeSession.send(SessionMessage.UPDATE_ROUND);
-                handleResetStrikersPosition();
-                handleResetPuckPosition();
-                activeSession.send(SessionMessage.START_COUNT_DOWN);
-            }
-        }, 3000);
-
-        return () => { clearTimeout(timeout); }
-    };
-
     return (
-        <Physics timeStep={PHYSIC_TIME_STEP}>
-            <HockeyTable surfaceRef={tableSurfaceRef}/>
-            <Striker ref={redStrikerRef} name={RED_STRIKER_NAME} position={RED_STRIKER_INITIAL_POSITION} color={"red"} />
-            <Striker ref={blueStrikerRef} name={BLUE_STRIKER_NAME} position={BLUE_STRIKER_INITIAL_POSITION} color={"blue"} />
-            <Puck ref={puckRef} type={controlledStriker === "red" ? "dynamic" : "kinematicPosition"} onCollisionEnter={handleCollisionEnter}/>
-        </Physics>
+        <group>
+            <HockeyTable />
+            <Striker ref={redMeshRef} name={RED_STRIKER_NAME} position={RED_STRIKER_INITIAL_POSITION} color={"red"} />
+            <Striker ref={blueMeshRef} name={BLUE_STRIKER_NAME} position={BLUE_STRIKER_INITIAL_POSITION} color={"blue"} />
+            <Puck ref={puckMeshRef} position={PUCK_INITIAL_POSITION} />
+        </group>
     );
 }

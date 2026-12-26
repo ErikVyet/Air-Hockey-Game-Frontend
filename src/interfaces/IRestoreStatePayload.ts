@@ -1,6 +1,8 @@
+import type { PhysicsSnapshotPayload } from "../physics/types";
+import type { MatchPhase } from "./IGameState";
 
 export interface IRestoreStatePayload {
-    redStrikerPosition: [number, number, number],
-    blueStrikerPosition: [number, number, number],
-    puckPosition: [number, number, number]
+    snapshot: PhysicsSnapshotPayload;
+    phase: MatchPhase;
+    countDown: number;
 }

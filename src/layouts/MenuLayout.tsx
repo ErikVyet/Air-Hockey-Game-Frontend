@@ -37,7 +37,7 @@ export default function MenuLayout() {
                 default: break;
             }
         }
-    }, [menuAction]);
+    }, [menuAction, sessionViewport]);
 
     useEffect(() => {
         const timeout = setTimeout(() => {

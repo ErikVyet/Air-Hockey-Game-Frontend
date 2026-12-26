@@ -7,37 +7,97 @@ import { SettingContext } from "../../contexts/SettingContext";
 import { MenuContext } from "../../contexts/MenuContext";
 import { MenuAction } from "../../enums/MenuAction";
 import { CustomSlider, CustomSwitch } from "../common/CustomInput";
+import { soundEngine } from "../../utils/sound";
 
 export default function Setting() {
     const settingContext = useContext(SettingContext);
-    if (!settingContext) return null;
-    const { masterVolumn, setMasterVolumn, fps, setFps, fullScreen, setFullScreen, vrMode, setVrMode, arMode, setArMode } = settingContext;
-
     const menuContext = useContext(MenuContext);
-    if (!menuContext) return null;
+
+    if (!settingContext || !menuContext) return null;
+
+    const {
+        masterVolume,
+        setMasterVolume,
+        fps,
+        setFps,
+        fullScreen,
+        setFullScreen,
+        vrMode,
+        setVrMode,
+        arMode,
+        setArMode,
+    } = settingContext;
     const { setMenuAction } = menuContext;
 
-    const handleMasterVolumnChange = (_event: Event, value: number | number[], _activeThumb: number) => setMasterVolumn(value as number);
-    const handleMasterVolumnChangeCommitted = (_event: SyntheticEvent | Event, value: number | number[]) => localStorage.setItem("master-volumn", value.toString());
-    const handleFpsChange = (_event: Event, value: number | number[], _activeThumb: number) => setFps(value as number);
-    const handleFpsChangeCommitted = (_event: SyntheticEvent | Event, value: number | number[]) => localStorage.setItem("fps", value.toString());
-    const handleFullScreenChange = () => setFullScreen(prev => !prev);
-    const handleVrModeChange = () => setVrMode(prev => !prev);
-    const handleArModeChange = () => setArMode(prev => !prev);
+    const handleMasterVolumeChange = (_event: Event, value: number | number[], _activeThumb: number) =>
+        setMasterVolume(value as number);
+    const handleMasterVolumeChangeCommitted = (_event: SyntheticEvent | Event, value: number | number[]) => {
+        const numeric = value as number;
+        localStorage.setItem("master-volume", numeric.toString());
+        soundEngine.playCollision("striker", 0.65, numeric);
+    };
+    const handleFpsChange = (_event: Event, value: number | number[], _activeThumb: number) =>
+        setFps(value as number);
+    const handleFpsChangeCommitted = (_event: SyntheticEvent | Event, value: number | number[]) =>
+        localStorage.setItem("fps", value.toString());
+    const handleFullScreenChange = () => setFullScreen((prev) => !prev);
+    const handleVrModeChange = () => {
+        setVrMode((prev) => {
+            const next = !prev;
+            if (next) setArMode(false);
+            return next;
+        });
+    };
+    const handleArModeChange = () => {
+        setArMode((prev) => {
+            const next = !prev;
+            if (next) setVrMode(false);
+            return next;
+        });
+    };
     const handleBackClick = () => setMenuAction(MenuAction.ORIGINAL);
 
     return (
-        <Stack className="w-sm h-screen p-12 justify-center lg:place-self-start" spacing={5} component={motion.div} initial={{ opacity: 0, x: -50 }} whileInView={{ opacity: 1, x: 0 }} transition={{ duration: 0.3 }}>
+        <Stack
+            className="w-sm h-screen p-12 justify-center lg:place-self-start"
+            spacing={5}
+            component={motion.div}
+            initial={{ opacity: 0, x: -50 }}
+            whileInView={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.3 }}
+        >
             <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-3xl! uppercase`}>Setting</Typography>
             <Stack className="w-full justify-center items-center" spacing={4}>
                 <Stack className="w-full justify-center items-center" spacing={3}>
-                    <CustomSlider value={masterVolumn} range={[0, 100]} color={"yellow"} label={"Master Volumn"} onChange={handleMasterVolumnChange} onChangeCommitted={handleMasterVolumnChangeCommitted}/>
-                    <CustomSlider value={fps} range={[30, 120]} color={"yellow"} label={"Frame Rate"} onChange={handleFpsChange} onChangeCommitted={handleFpsChangeCommitted}/>
-                    <CustomSwitch checked={fullScreen} color={"yellow"} label={"Fullscreen"} onChange={handleFullScreenChange}/>
-                    <CustomSwitch checked={vrMode} color={"yellow"} label={"VR Mode"} onChange={handleVrModeChange}/>
-                    <CustomSwitch checked={arMode} color={"yellow"} label={"AR Mode"} onChange={handleArModeChange}/>
+                    <CustomSlider
+                        value={masterVolume}
+                        range={[0, 100]}
+                        color={"yellow"}
+                        label={"Master Volume"}
+                        onChange={handleMasterVolumeChange}
+                        onChangeCommitted={handleMasterVolumeChangeCommitted}
+                    />
+                    <CustomSlider
+                        value={fps}
+                        range={[30, 120]}
+                        color={"yellow"}
+                        label={"Input Sync (Hz)"}
+                        onChange={handleFpsChange}
+                        onChangeCommitted={handleFpsChangeCommitted}
+                    />
+                    <CustomSwitch checked={fullScreen} color={"yellow"} label={"Fullscreen"} onChange={handleFullScreenChange} />
+                    <CustomSwitch checked={vrMode} color={"yellow"} label={"VR Mode"} onChange={handleVrModeChange} />
+                    <CustomSwitch checked={arMode} color={"yellow"} label={"AR Mode"} onChange={handleArModeChange} />
                 </Stack>
-                <Button className={`w-fit! px-8! py-2! font-orbitron! text-lg! place-self-start bg-zinc-900! outline-3! outline-zinc-600! whitespace-nowrap!`} variant={"contained"} sx={{ boxShadow: `-6px 6px 0 ${grey[700]}` }} disableRipple onClick={handleBackClick}>Back</Button>
+                <Button
+                    className={`w-fit! px-8! py-2! font-orbitron! text-lg! place-self-start bg-zinc-900! outline-3! outline-zinc-600! whitespace-nowrap!`}
+                    variant={"contained"}
+                    sx={{ boxShadow: `-6px 6px 0 ${grey[700]}` }}
+                    disableRipple
+                    onClick={handleBackClick}
+                >
+                    Back
+                </Button>
             </Stack>
         </Stack>
     );

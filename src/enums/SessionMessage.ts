@@ -1,13 +1,6 @@
-
 export enum SessionMessage {
     START_GAME = "startGame",
-    PAUSE_GAME = "pauseGame",
-    START_COUNT_DOWN = "startCountDown",
     UPDATE_MAX_ROUNDS = "updateMaxRounds",
-    UPDATE_PUCK = "updatePuck",
-    UPDATE_STRIKER = "updateStriker",
-    UPDATE_SCORES = "updateScores",
-    UPDATE_ROUND = "updateRound",
     UPDATE_MAX_SPECTATORS = "updateMaxSpectator",
     UPDATE_PLAYER_NAME = "updatePlayerName",
     UPDATE_PLAYER_ROLE = "updatePlayerRole",
@@ -16,5 +9,13 @@ export enum SessionMessage {
     SEND_MESSAGE = "sendMessage",
     CAUGHT_ERROR = "caughtError",
     RESTORE_STATE = "restoreState",
-    NAVIGATE_TO_RESULT = "navigateToResult"
+    NAVIGATE_TO_RESULT = "navigateToResult",
+
+    // High-frequency gameplay & sync messages
+    STRIKER_INPUT = "strikerInput",
+    PHYSICS_SNAPSHOT = "physicsSnapshot",
+    PHYSICS_EVENT = "physicsEvent",
+    PING = "ping",
+    PONG = "pong",
+    FORFEIT_GAME = "forfeitGame",
 }

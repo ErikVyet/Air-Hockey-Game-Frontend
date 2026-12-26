@@ -11,45 +11,55 @@ export default function useSessions() {
     const client = useClient();
 
     useEffect(() => {
-        let lobby: Room<ISession>;
+        let cancelled = false;
+        let lobby: Room<ISession> | null = null;
 
         const readSessions = async () => {
             try {
                 setIsLoading(true);
-                lobby = await client.joinOrCreate("lobby");
+                const joinedLobby = await client.joinOrCreate<ISession>("lobby");
+                if (cancelled) {
+                    joinedLobby.leave().catch(() => {});
+                    return;
+                }
+                lobby = joinedLobby;
 
                 lobby.onMessage(LobbyMessage.GET_SESSIONS, (sessionList: ISession[]) => {
-                    setSessions(sessionList);
+                    if (!cancelled) setSessions(sessionList);
                 });
-    
+
                 lobby.onMessage(LobbyMessage.ADDICTIONAL_SESSION, ([roomId, room]: [string, ISession]) => {
-                    setSessions(prev => {
-                        const index = prev.findIndex(session => session.roomId === roomId);
+                    if (cancelled) return;
+                    setSessions((prev) => {
+                        const index = prev.findIndex((session) => session.roomId === roomId);
                         if (index !== -1) {
-                            const updatedSessions = [ ...prev ];
+                            const updatedSessions = [...prev];
                             updatedSessions[index] = { ...room, roomId };
                             return updatedSessions;
                         }
-                        return [ ...prev, { ...room, roomId } ];
+                        return [...prev, { ...room, roomId }];
                     });
                 });
-    
+
                 lobby.onMessage(LobbyMessage.DISPOSED_SESSION, (roomId: string) => {
-                    setSessions(prev => prev.filter(session => session.roomId !== roomId));
+                    if (!cancelled) {
+                        setSessions((prev) => prev.filter((session) => session.roomId !== roomId));
+                    }
                 });
-            }
-            catch (error) {
+            } catch (error) {
                 console.error(`Failed to join lobby: ${error}`);
-            }
-            finally {
-                setIsLoading(false);
+            } finally {
+                if (!cancelled) setIsLoading(false);
             }
         };
 
         readSessions();
 
-        return () => { lobby?.leave(); }
-    }, []);
+        return () => {
+            cancelled = true;
+            lobby?.leave().catch(() => {});
+        };
+    }, [client]);
 
     return { sessions, isLoading };
 }

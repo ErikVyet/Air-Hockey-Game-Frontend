@@ -5,7 +5,7 @@ import { OUTLINED_INPUT_COMMON_PROPS, SNACKBAR_COMMON_PROPS } from "../../consta
 import { COMMON_INPUT_VALIDATOR, PASSWORD_INPUT_VALIDATOR } from "../../validators/input";
 import { ContentCopy, HelpOutlineOutlined } from "@mui/icons-material";
 import { blue, green, grey, yellow } from "@mui/material/colors";
-import { motion } from "framer-motion";
+import { motion } from "motion/react";
 
 type CustomInputProps = {
     color: "blue" | "green" | "yellow" | "zinc",
@@ -180,7 +180,7 @@ export function CustomSlider({ value, range, color, label, readOnly = false, onC
                 }} 
             }
         };
-    }, [track]);
+    }, [rail, thumb, track]);
 
     return (
         <FormControl className="justify-center gap-3" fullWidth>

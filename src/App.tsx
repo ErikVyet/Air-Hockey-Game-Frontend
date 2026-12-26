@@ -1,7 +1,7 @@
 import { createBrowserRouter, createRoutesFromElements, Route, RouterProvider } from "react-router-dom";
 import MenuLayout from "./layouts/MenuLayout";
 import MenuView from "./views/MenuView";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SettingContext } from "./contexts/SettingContext";
 import SessionView from "./views/SessionView";
 import { SessionContext } from "./contexts/SessionContext";
@@ -10,75 +10,110 @@ import type { IGameState } from "./interfaces/IGameState";
 import { GameLayout } from "./layouts/GameLayout";
 import GameView from "./views/GameView";
 import ResultView from "./views/ResultView";
+import { createXRStore } from "@react-three/xr";
+
+const store = createXRStore();
 
 export default function App() {
-    const [masterVolumn, setMasterVolumn] = useState(() => {
-        const tempValue = localStorage.getItem("master-volumn");
-        const value = Number(tempValue);
-        if (isNaN(value) || !tempValue) {
-            localStorage.setItem("master-volumn", `${100}`);
+    const [masterVolume, setMasterVolume] = useState(() => {
+        const stored = localStorage.getItem("master-volume") ?? localStorage.getItem("master-volumn");
+        const value = Number(stored);
+        if (!stored || Number.isNaN(value)) {
+            localStorage.setItem("master-volume", "100");
             return 100;
         }
-        else {
-            return value;
-        }
+        return Math.max(0, Math.min(100, value));
     });
+
     const [fps, setFps] = useState(() => {
-        const tempValue = localStorage.getItem("fps");
-        const value = Number(tempValue);
-        if (isNaN(value) || !tempValue) {
-            localStorage.setItem("fps", `${60}`);
+        const stored = localStorage.getItem("fps");
+        const value = Number(stored);
+        if (!stored || Number.isNaN(value)) {
+            localStorage.setItem("fps", "60");
             return 60;
         }
-        else {
-            return value;
-        }
+        return Math.max(30, Math.min(120, value));
     });
-    const [fullScreen, setFullScreen] = useState(false);
+
+    const [fullScreen, setFullScreen] = useState(() => Boolean(document.fullscreenElement));
     const [vrMode, setVrMode] = useState(false);
     const [arMode, setArMode] = useState(false);
     const [activeSession, setActiveSession] = useState<Room<IGameState> | null>(null);
 
+    // Sync fullscreen state safely without crashing on initial mount or browser Esc exit
     useEffect(() => {
-        if (fullScreen) {
-            document.documentElement.requestFullscreen();
-        }
-        else {
-            document.exitFullscreen();
+        const handleFullscreenChange = () => {
+            setFullScreen(Boolean(document.fullscreenElement));
+        };
+        document.addEventListener("fullscreenchange", handleFullscreenChange);
+        return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
+    }, []);
+
+    useEffect(() => {
+        if (fullScreen && !document.fullscreenElement) {
+            document.documentElement.requestFullscreen?.().catch(() => {
+                setFullScreen(false);
+            });
+        } else if (!fullScreen && document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
         }
     }, [fullScreen]);
 
     useEffect(() => {
-        if (vrMode) {
-            setArMode(false);
-        }
+        if (!vrMode) return;
+        const nav = navigator as Navigator & { xr?: unknown };
+        const promise = nav.xr ? store.enterVR() : Promise.reject(new Error("WebXR unavailable"));
+        promise.catch(() => {
+            setVrMode(false);
+        });
     }, [vrMode]);
 
     useEffect(() => {
-        if (arMode) {
-            setVrMode(false);
-        }
+        if (!arMode) return;
+        const nav = navigator as Navigator & { xr?: unknown };
+        const promise = nav.xr ? store.enterAR() : Promise.reject(new Error("WebXR unavailable"));
+        promise.catch(() => {
+            setArMode(false);
+        });
     }, [arMode]);
 
-    const browserRouter = createBrowserRouter(
-        createRoutesFromElements(
-            <Route>
-                <Route element={<MenuLayout/>}>
-                    <Route index element={<MenuView/>}/>
-                    <Route path={"session/:reconnectionToken"} element={<SessionView/>}/>
-                </Route>
-                <Route element={<GameLayout/>}>
-                    <Route path={"game/:reconnectionToken"} element={<GameView/>}/>
-                    <Route path={"game/result"} element={<ResultView/>}/>
-                </Route>
-            </Route>
-        )
+    const browserRouter = useMemo(
+        () =>
+            createBrowserRouter(
+                createRoutesFromElements(
+                    <Route>
+                        <Route element={<MenuLayout />}>
+                            <Route index element={<MenuView />} />
+                            <Route path={"session/:reconnectionToken"} element={<SessionView />} />
+                        </Route>
+                        <Route element={<GameLayout />}>
+                            <Route path={"game/:reconnectionToken"} element={<GameView />} />
+                            <Route path={"game/result"} element={<ResultView />} />
+                        </Route>
+                    </Route>
+                )
+            ),
+        []
     );
 
     return (
         <SessionContext.Provider value={{ activeSession, setActiveSession }}>
-            <SettingContext.Provider value={{ masterVolumn, setMasterVolumn, fps, setFps, fullScreen, setFullScreen, vrMode, setVrMode, arMode, setArMode }}>
-                <RouterProvider router={browserRouter}/>
+            <SettingContext.Provider
+                value={{
+                    masterVolume,
+                    setMasterVolume,
+                    fps,
+                    setFps,
+                    fullScreen,
+                    setFullScreen,
+                    vrMode,
+                    setVrMode,
+                    arMode,
+                    setArMode,
+                    store,
+                }}
+            >
+                <RouterProvider router={browserRouter} />
             </SettingContext.Provider>
         </SessionContext.Provider>
     );

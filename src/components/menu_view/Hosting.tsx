@@ -14,12 +14,7 @@ import { SessionContext } from "../../contexts/SessionContext";
 
 export default function Hosting() {
     const sessionContext = useContext(SessionContext);
-    if (!sessionContext) return null;
-    const { setActiveSession } = sessionContext;
-
     const menuContext = useContext(MenuContext);
-    if (!menuContext) return null;
-    const { setMenuAction } = menuContext;
 
     const navigate = useNavigate();
 
@@ -32,17 +27,22 @@ export default function Hosting() {
 
     const client = useClient();
 
+    if (!sessionContext || !menuContext) return null;
+    const { setActiveSession } = sessionContext;
+    const { setMenuAction } = menuContext;
+
     const handleSessionNameChange = (event: ChangeEvent<HTMLInputElement>) => setSessionName(event.currentTarget.value);
     const handleSpectatorsChange = (_event: Event, value: number | number[], _activeThumb: number) => setSpectators(value as number);
     const handlePasswordChange = (event: ChangeEvent<HTMLInputElement>) => setPassword(event.currentTarget.value);
     const handleStartSessionClick = () => {
-        if (sessionName === "") {
+        const trimmedName = sessionName.trim();
+        if (trimmedName === "") {
             handleOpenAlert("Session name can not be blank");
         }
         else {
             setIsCreating(true);
             client.create("session", {
-                sessionName,
+                sessionName: trimmedName,
                 password: password === "" ? undefined : password,
                 spectatorCount: spectators
             }).then(session => {
