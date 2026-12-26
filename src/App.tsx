@@ -36,6 +36,14 @@ export default function App() {
     });
 
     const [fullScreen, setFullScreen] = useState(() => Boolean(document.fullscreenElement));
+    const [touchOffset, setTouchOffset] = useState(() => {
+        const stored = localStorage.getItem("touch-offset");
+        if (stored === null) {
+            localStorage.setItem("touch-offset", "true");
+            return true;
+        }
+        return stored === "true";
+    });
     const [vrMode, setVrMode] = useState(false);
     const [arMode, setArMode] = useState(false);
     const [activeSession, setActiveSession] = useState<Room<IGameState> | null>(null);
@@ -106,6 +114,8 @@ export default function App() {
                     setFps,
                     fullScreen,
                     setFullScreen,
+                    touchOffset,
+                    setTouchOffset,
                     vrMode,
                     setVrMode,
                     arMode,

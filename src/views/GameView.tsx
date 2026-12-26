@@ -1,31 +1,31 @@
 import { CameraControls, CameraControlsImpl } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
-import {
-    BLUE_STRIKER_CAMERA_POSITION,
-    CAMERA_TRANSITION_DURATION,
-    DEFAULT_CAMERA_POSITION,
-    RED_STRIKER_CAMERA_POSITION,
-    SPECTATOR_CAMERA_POSITION,
-} from "../constants/scene";
+import { CAMERA_TRANSITION_DURATION, DEFAULT_CAMERA_POSITION } from "../constants/scene";
 import { DynamicGameScene } from "../components/common/GameScene";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { SessionContext } from "../contexts/SessionContext";
 import { useNavigate, useParams } from "react-router-dom";
 import useClient from "../hooks/useClient";
-import { Alert, Box, Button, Chip, IconButton, Snackbar, Stack, Typography } from "@mui/material";
+import { Alert, Badge, Box, Button, Chip, IconButton, Snackbar, Stack, Typography } from "@mui/material";
 import { SNACKBAR_COMMON_PROPS } from "../constants/props";
 import { SessionMessage } from "../enums/SessionMessage";
 import { FONT_FAMILY, TEXT_COLOR } from "../constants/style";
 import { SettingContext } from "../contexts/SettingContext";
 import type { IGameState, MatchPhase } from "../interfaces/IGameState";
 import type { IGameResult } from "../interfaces/IGameResult";
-import { Menu as MenuIcon, NetworkPing } from "@mui/icons-material";
+import { Chat, Close, Menu as MenuIcon, NetworkPing, ScreenRotation } from "@mui/icons-material";
 import { blue, grey, red } from "@mui/material/colors";
 import { soundEngine } from "../utils/sound";
+import useViewport from "../hooks/useViewport";
+import { getGameCameraPose } from "../utils/camera";
+import Scoreboard from "../components/common/Scoreboard";
+import ChatPanel from "../components/common/ChatPanel";
+import { motion } from "motion/react";
 
 export default function GameView() {
     const settingContext = useContext(SettingContext);
     const sessionContext = useContext(SessionContext);
+    const viewport = useViewport();
 
     const { reconnectionToken } = useParams();
     const navigate = useNavigate();
@@ -36,9 +36,8 @@ export default function GameView() {
     const prevCountDownRef = useRef<number>(-1);
     const masterVolume = settingContext?.masterVolume ?? 100;
     const masterVolumeRef = useRef<number>(masterVolume);
-    useEffect(() => {
-        masterVolumeRef.current = masterVolume;
-    }, [masterVolume]);
+    const isChatOpenRef = useRef<boolean>(false);
+    const lastSeenMessageCountRef = useRef<number>(0);
 
     const [isControlsReady, setIsControlsReady] = useState(false);
     const [phase, setPhase] = useState<MatchPhase>("countdown");
@@ -49,7 +48,10 @@ export default function GameView() {
     const [round, setRound] = useState(1);
     const [pingMs, setPingMs] = useState<number | null>(null);
     const [isEscMenuOpen, setIsEscMenuOpen] = useState(false);
+    const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
+    const [seenChat, setSeenChat] = useState(true);
     const [confirmLeave, setConfirmLeave] = useState(false);
+    const [dismissedRotateHint, setDismissedRotateHint] = useState(false);
 
     const [openAlert, setOpenAlert] = useState(false);
     const [isError, setIsError] = useState(false);
@@ -60,6 +62,14 @@ export default function GameView() {
 
     const currentPlayer = activeSession?.state?.players?.get(activeSession.sessionId);
     const isSpectator = currentPlayer?.role === "spectator";
+
+    useEffect(() => {
+        masterVolumeRef.current = masterVolume;
+    }, [masterVolume]);
+
+    useEffect(() => {
+        isChatOpenRef.current = isChatDrawerOpen;
+    }, [isChatDrawerOpen]);
 
     const handleOpenAlert = useCallback((error: boolean, alertMessage: string) => {
         setIsError(error);
@@ -72,40 +82,22 @@ export default function GameView() {
         if (!activeSession?.state?.players || !cameraControls) return;
 
         const player = activeSession.state.players.get(activeSession.sessionId);
-        if (player?.role === "player") {
-            if (player.side === "red" || (!player.side && player.isHost)) {
-                cameraControls.setLookAt(
-                    RED_STRIKER_CAMERA_POSITION[0],
-                    RED_STRIKER_CAMERA_POSITION[1],
-                    RED_STRIKER_CAMERA_POSITION[2],
-                    RED_STRIKER_CAMERA_POSITION[0],
-                    0,
-                    0,
-                    true
-                );
-            } else {
-                cameraControls.setLookAt(
-                    -BLUE_STRIKER_CAMERA_POSITION[0],
-                    BLUE_STRIKER_CAMERA_POSITION[1],
-                    BLUE_STRIKER_CAMERA_POSITION[2],
-                    -BLUE_STRIKER_CAMERA_POSITION[0],
-                    0,
-                    0,
-                    true
-                );
-            }
-        } else if (player?.role === "spectator") {
-            cameraControls.setLookAt(
-                SPECTATOR_CAMERA_POSITION[0],
-                SPECTATOR_CAMERA_POSITION[1],
-                SPECTATOR_CAMERA_POSITION[2],
-                0,
-                0,
-                0,
-                true
-            );
-        }
-    }, [activeSession]);
+        if (!player) return;
+
+        const role = player.role === "player" ? "player" : "spectator";
+        const side = player.side || (player.isHost ? "red" : "blue");
+        const pose = getGameCameraPose(role, side, viewport);
+
+        cameraControls.setLookAt(
+            pose.position[0],
+            pose.position[1],
+            pose.position[2],
+            pose.target[0],
+            pose.target[1],
+            pose.target[2],
+            true
+        );
+    }, [activeSession, viewport]);
 
     // Unlock Web Audio on first user interaction
     useEffect(() => {
@@ -118,13 +110,17 @@ export default function GameView() {
         };
     }, []);
 
-    // Esc key toggles in-game menu (only when not focused inside chat/input)
+    // Esc closes chat drawer first, then toggles match menu
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.key !== "Escape") return;
             const activeEl = document.activeElement as HTMLElement | null;
             if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA")) {
                 activeEl.blur();
+                return;
+            }
+            if (isChatOpenRef.current) {
+                setIsChatDrawerOpen(false);
                 return;
             }
             setConfirmLeave(false);
@@ -181,6 +177,14 @@ export default function GameView() {
             setReconnectSecondsLeft(state.reconnectSecondsLeft ?? 0);
             setRound(state.round ?? 1);
 
+            const msgCount = state.messages?.length ?? 0;
+            if (isChatOpenRef.current) {
+                lastSeenMessageCountRef.current = msgCount;
+                setSeenChat(true);
+            } else if (msgCount > lastSeenMessageCountRef.current) {
+                setSeenChat(false);
+            }
+
             if (state.countDown !== prevCountDownRef.current && state.countDown >= 0 && state.countDown <= 3) {
                 soundEngine.playCountdown(state.countDown === 0, masterVolumeRef.current);
             }
@@ -188,6 +192,7 @@ export default function GameView() {
         };
 
         if (activeSession.state) {
+            lastSeenMessageCountRef.current = activeSession.state.messages?.length ?? 0;
             syncFromState(activeSession.state);
         }
         handleUpdatePlayerView();
@@ -275,6 +280,17 @@ export default function GameView() {
             });
     };
 
+    const handleToggleChatDrawer = () => {
+        setIsChatDrawerOpen((prev) => {
+            const next = !prev;
+            if (next) {
+                lastSeenMessageCountRef.current = activeSession?.state?.messages?.length ?? 0;
+                setSeenChat(true);
+            }
+            return next;
+        });
+    };
+
     const handleCloseAlert = () => setOpenAlert(false);
 
     if (!settingContext || !sessionContext) return null;
@@ -283,43 +299,144 @@ export default function GameView() {
         pingMs === null ? "#a1a1aa" : pingMs < 60 ? "#22c55e" : pingMs < 120 ? "#eab308" : "#ef4444";
 
     return (
-        <Box className="relative w-full h-screen overflow-hidden touch-none select-none">
-            {/* Top-center Ping HUD & Mobile Menu Trigger */}
-            <Stack
-                className="fixed top-4 left-1/2 -translate-x-1/2 z-30 items-center pointer-events-auto"
-                direction={"row"}
-                spacing={1.5}
-            >
-                <Chip
-                    icon={<NetworkPing sx={{ color: `${pingColor} !important`, fontSize: 16 }} />}
-                    label={pingMs !== null ? `${pingMs} ms` : "-- ms"}
-                    size="small"
-                    className={`${FONT_FAMILY} bg-zinc-900/85! text-zinc-100! outline-2 outline-zinc-700`}
-                    sx={{ "& .MuiChip-label": { color: pingColor, fontWeight: 600 } }}
-                />
-                <IconButton
-                    size="small"
-                    aria-label="Open match menu"
-                    className="bg-zinc-900/85! outline-2! outline-zinc-700! hover:bg-zinc-800!"
-                    onClick={() => {
-                        setConfirmLeave(false);
-                        setIsEscMenuOpen((prev) => !prev);
-                    }}
+        <Box className="relative w-full h-dvh overflow-hidden touch-none select-none">
+            {/* Desktop Top-Center Ping & Menu HUD */}
+            {viewport.isDesktop ? (
+                <Stack
+                    className="fixed top-4 left-1/2 -translate-x-1/2 z-30 items-center pointer-events-auto"
+                    direction={"row"}
+                    spacing={1.5}
                 >
-                    <MenuIcon className={`size-4! ${TEXT_COLOR}`} />
-                </IconButton>
-            </Stack>
+                    <Chip
+                        icon={<NetworkPing sx={{ color: `${pingColor} !important`, fontSize: 16 }} />}
+                        label={pingMs !== null ? `${pingMs} ms` : "-- ms"}
+                        size="small"
+                        className={`${FONT_FAMILY} bg-zinc-900/85! text-zinc-100! outline-2 outline-zinc-700`}
+                        sx={{ "& .MuiChip-label": { color: pingColor, fontWeight: 600 } }}
+                    />
+                    <IconButton
+                        size="small"
+                        aria-label="Open match menu"
+                        className="bg-zinc-900/85! outline-2! outline-zinc-700! hover:bg-zinc-800!"
+                        onClick={() => {
+                            setConfirmLeave(false);
+                            setIsEscMenuOpen((prev) => !prev);
+                        }}
+                    >
+                        <MenuIcon className={`size-4! ${TEXT_COLOR}`} />
+                    </IconButton>
+                </Stack>
+            ) : (
+                /* Mobile & Tablet Unified Compact Top HUD Bar */
+                <Stack className="fixed top-0 inset-x-0 z-30 safe-hud-top pointer-events-none" spacing={1}>
+                    <Stack className="w-full items-center justify-between gap-2" direction={"row"}>
+                        <Box className="min-w-0 flex-1 flex justify-start">
+                            <Scoreboard compact />
+                        </Box>
+
+                        <Stack className="shrink-0 items-center pointer-events-auto" direction={"row"} spacing={0.75}>
+                            <Chip
+                                icon={<NetworkPing sx={{ color: `${pingColor} !important`, fontSize: 14 }} />}
+                                label={pingMs !== null ? `${pingMs}ms` : "--"}
+                                size="small"
+                                className={`${FONT_FAMILY} h-8! bg-zinc-900/85! outline-2 outline-zinc-700`}
+                                sx={{
+                                    "& .MuiChip-icon": {
+                                        display: { xs: "none", sm: "inline-flex" },
+                                    },
+                                    "& .MuiChip-label": {
+                                        color: pingColor,
+                                        fontWeight: 600,
+                                        fontSize: "11px",
+                                        px: { xs: 1, sm: 0.75 },
+                                    },
+                                }}
+                            />
+                            <IconButton
+                                size="small"
+                                aria-label="Toggle chat"
+                                className="size-9! bg-zinc-900/85! outline-2! outline-zinc-700!"
+                                onClick={handleToggleChatDrawer}
+                            >
+                                <Badge
+                                    badgeContent={seenChat ? 0 : 1}
+                                    color={"error"}
+                                    variant={"dot"}
+                                    anchorOrigin={{ horizontal: "right", vertical: "top" }}
+                                >
+                                    <Chat className={`size-4! ${TEXT_COLOR}`} />
+                                </Badge>
+                            </IconButton>
+                            <IconButton
+                                size="small"
+                                aria-label="Open match menu"
+                                className="size-9! bg-zinc-900/85! outline-2! outline-zinc-700!"
+                                onClick={() => {
+                                    setIsChatDrawerOpen(false);
+                                    setConfirmLeave(false);
+                                    setIsEscMenuOpen((prev) => !prev);
+                                }}
+                            >
+                                <MenuIcon className={`size-4! ${TEXT_COLOR}`} />
+                            </IconButton>
+                        </Stack>
+                    </Stack>
+
+                    {/* Gentle Portrait Recommendation Pill for Phone Landscape */}
+                    {viewport.isPhoneLandscape && !dismissedRotateHint && (
+                        <Box className="self-center pointer-events-auto">
+                            <Stack
+                                className="items-center px-3 py-1 rounded-full bg-zinc-900/85 backdrop-blur-xs outline-1 outline-amber-500/60"
+                                direction={"row"}
+                                spacing={1}
+                            >
+                                <ScreenRotation className="size-3.5! text-amber-400" />
+                                <Typography className={`${FONT_FAMILY} text-amber-300 text-[10px]!`}>
+                                    Portrait view is recommended for best table angle
+                                </Typography>
+                                <IconButton
+                                    size="small"
+                                    aria-label="Dismiss rotate hint"
+                                    className="p-0.5!"
+                                    onClick={() => setDismissedRotateHint(true)}
+                                >
+                                    <Close className="size-3.5! text-zinc-400" />
+                                </IconButton>
+                            </Stack>
+                        </Box>
+                    )}
+                </Stack>
+            )}
+
+            {/* Mobile & Tablet Slide-Over Chat Drawer */}
+            {viewport.isCompactLayout && isChatDrawerOpen && (
+                <Box
+                    className="fixed inset-0 z-40 flex justify-end bg-zinc-950/50 backdrop-blur-[2px] pointer-events-auto"
+                    onClick={() => setIsChatDrawerOpen(false)}
+                >
+                    <Box
+                        className="w-[86vw] max-w-sm h-full bg-zinc-900/95 border-l-2 border-zinc-700 safe-drawer-pad overflow-hidden"
+                        component={motion.div}
+                        initial={{ x: "100%" }}
+                        animate={{ x: 0 }}
+                        transition={{ duration: 0.22, ease: "easeOut" }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <ChatPanel embedded onClose={() => setIsChatDrawerOpen(false)} />
+                    </Box>
+                </Box>
+            )}
 
             {/* Countdown Banner */}
             {countDown >= 0 && phase !== "paused_disconnect" && phase !== "goal" && activeSession?.state && (
                 <Stack className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 items-center pointer-events-none" spacing={1}>
                     {countDown > 0 && (
-                        <Typography className={`${FONT_FAMILY} text-zinc-200 text-xl! xl:text-3xl! tracking-widest uppercase`}>
+                        <Typography className={`${FONT_FAMILY} text-zinc-200 text-lg! sm:text-2xl! xl:text-3xl! tracking-widest uppercase`}>
                             Point {round}
                         </Typography>
                     )}
                     <Typography
-                        className={`${FONT_FAMILY} ${countDown === 0 ? "text-green-400" : "text-amber-400"} text-6xl! xl:text-9xl! font-bold! text-shadow-lg! whitespace-nowrap`}
+                        className={`${FONT_FAMILY} ${countDown === 0 ? "text-green-400" : "text-amber-400"} text-5xl! sm:text-7xl! xl:text-9xl! font-bold! text-shadow-lg! whitespace-nowrap`}
                     >
                         {countDown === 0 ? "Start!" : countDown}
                     </Typography>
@@ -328,9 +445,9 @@ export default function GameView() {
 
             {/* Goal Celebration Banner */}
             {phase === "goal" && lastGoalBy && (
-                <Box className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-10 py-5 rounded-xl bg-zinc-950/85 outline-3 outline-zinc-700 pointer-events-none">
+                <Box className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-6 sm:px-10 py-3.5 sm:py-5 rounded-xl bg-zinc-950/85 outline-3 outline-zinc-700 pointer-events-none">
                     <Typography
-                        className={`${FONT_FAMILY} ${lastGoalBy === "red" ? "text-red-500" : "text-blue-400"} text-4xl! xl:text-6xl! font-bold! uppercase whitespace-nowrap`}
+                        className={`${FONT_FAMILY} ${lastGoalBy === "red" ? "text-red-500" : "text-blue-400"} text-2xl! sm:text-4xl! xl:text-6xl! font-bold! uppercase whitespace-nowrap`}
                     >
                         {lastGoalBy === "red" ? "Red Scored!" : "Blue Scored!"}
                     </Typography>
@@ -339,44 +456,44 @@ export default function GameView() {
 
             {/* Disconnect Pause / Reconnect Countdown Overlay */}
             {phase === "paused_disconnect" && (
-                <Box className="fixed inset-0 z-40 flex items-center justify-center bg-zinc-950/70 backdrop-blur-xs pointer-events-auto">
+                <Box className="fixed inset-0 z-40 flex items-center justify-center bg-zinc-950/70 backdrop-blur-xs p-4 pointer-events-auto">
                     <Stack
-                        className="w-sm max-w-[90vw] p-8 items-center text-center bg-zinc-900/95 outline-3 outline-amber-500/80 rounded-xl"
-                        spacing={2.5}
+                        className="w-sm max-w-[90vw] p-6 sm:p-8 items-center text-center bg-zinc-900/95 outline-3 outline-amber-500/80 rounded-xl"
+                        spacing={2}
                         sx={{ boxShadow: `-8px 8px 0 ${grey[800]}` }}
                     >
-                        <Typography className={`${FONT_FAMILY} text-amber-400 text-2xl! font-semibold! uppercase`}>
+                        <Typography className={`${FONT_FAMILY} text-amber-400 text-xl! sm:text-2xl! font-semibold! uppercase`}>
                             Match Paused
                         </Typography>
-                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-sm!`}>
+                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-sm!`}>
                             {disconnectedPlayerName || "Opponent"} disconnected. Waiting for reconnection...
                         </Typography>
-                        <Typography className={`${FONT_FAMILY} text-amber-300 text-5xl! font-bold!`}>
+                        <Typography className={`${FONT_FAMILY} text-amber-300 text-4xl! sm:text-5xl! font-bold!`}>
                             {reconnectSecondsLeft}s
                         </Typography>
-                        <Typography className={`${FONT_FAMILY} text-zinc-400 text-xs!`}>
+                        <Typography className={`${FONT_FAMILY} text-zinc-400 text-[11px]! sm:text-xs!`}>
                             If they do not return in time, the match ends by forfeit.
                         </Typography>
                     </Stack>
                 </Box>
             )}
 
-            {/* In-Game Esc Menu Overlay (does not pause online match) */}
+            {/* In-Game Esc / Mobile Menu Overlay */}
             {isEscMenuOpen && (
                 <Box
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/65 backdrop-blur-xs pointer-events-auto"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/65 backdrop-blur-xs p-4 pointer-events-auto"
                     onClick={() => {
                         setConfirmLeave(false);
                         setIsEscMenuOpen(false);
                     }}
                 >
                     <Stack
-                        className="w-xs max-w-[90vw] p-7 items-center bg-zinc-900/95 outline-3 outline-zinc-700 rounded-xl"
-                        spacing={3}
+                        className="w-xs max-w-[90vw] p-6 sm:p-7 items-center bg-zinc-900/95 outline-3 outline-zinc-700 rounded-xl"
+                        spacing={2.5}
                         sx={{ boxShadow: `-8px 8px 0 ${grey[800]}` }}
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-2xl! font-semibold! uppercase`}>
+                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-xl! sm:text-2xl! font-semibold! uppercase`}>
                             Match Menu
                         </Typography>
                         {!isSpectator && (
@@ -386,7 +503,7 @@ export default function GameView() {
                         )}
                         <Stack className="w-full" spacing={2}>
                             <Button
-                                className={`${FONT_FAMILY} ${TEXT_COLOR} bg-blue-500! outline-2! outline-blue-600!`}
+                                className={`min-h-11! ${FONT_FAMILY} ${TEXT_COLOR} bg-blue-500! outline-2! outline-blue-600!`}
                                 variant="contained"
                                 sx={{ boxShadow: `-4px 4px 0 ${blue[800]}` }}
                                 fullWidth
@@ -401,7 +518,7 @@ export default function GameView() {
 
                             {!confirmLeave ? (
                                 <Button
-                                    className={`${FONT_FAMILY} ${TEXT_COLOR} bg-red-600! outline-2! outline-red-800!`}
+                                    className={`min-h-11! ${FONT_FAMILY} ${TEXT_COLOR} bg-red-600! outline-2! outline-red-800!`}
                                     variant="contained"
                                     sx={{ boxShadow: `-4px 4px 0 ${red[900]}` }}
                                     fullWidth
@@ -423,7 +540,7 @@ export default function GameView() {
                                     </Typography>
                                     <Stack direction="row" spacing={1.5}>
                                         <Button
-                                            className={`flex-1 ${FONT_FAMILY} ${TEXT_COLOR} bg-red-600! outline-2! outline-red-800!`}
+                                            className={`flex-1 min-h-10! ${FONT_FAMILY} ${TEXT_COLOR} bg-red-600! outline-2! outline-red-800!`}
                                             variant="contained"
                                             disableRipple
                                             onClick={handleLeaveMatch}
@@ -431,7 +548,7 @@ export default function GameView() {
                                             Confirm
                                         </Button>
                                         <Button
-                                            className={`flex-1 ${FONT_FAMILY} ${TEXT_COLOR} bg-zinc-800! outline-2! outline-zinc-600!`}
+                                            className={`flex-1 min-h-10! ${FONT_FAMILY} ${TEXT_COLOR} bg-zinc-800! outline-2! outline-zinc-600!`}
                                             variant="contained"
                                             disableRipple
                                             onClick={() => setConfirmLeave(false)}
@@ -447,7 +564,7 @@ export default function GameView() {
             )}
 
             {/* 3D Arena Canvas */}
-            <Canvas className="w-full h-screen! touch-none" camera={{ position: DEFAULT_CAMERA_POSITION, fov: 50 }} shadows>
+            <Canvas className="w-full h-dvh! touch-none" camera={{ position: DEFAULT_CAMERA_POSITION, fov: 50 }} shadows>
                 <ambientLight intensity={1.8} />
                 <directionalLight position={[2, 4, 2]} intensity={1.2} castShadow />
                 <CameraControls
@@ -460,7 +577,11 @@ export default function GameView() {
                     smoothTime={CAMERA_TRANSITION_DURATION}
                     enabled={false}
                 />
-                <DynamicGameScene onPingUpdate={setPingMs} isMenuOpen={isEscMenuOpen} />
+                <DynamicGameScene
+                    onPingUpdate={setPingMs}
+                    isMenuOpen={isEscMenuOpen}
+                    isChatOpen={isChatDrawerOpen}
+                />
             </Canvas>
 
             <Snackbar open={openAlert} {...SNACKBAR_COMMON_PROPS} onClose={handleCloseAlert}>

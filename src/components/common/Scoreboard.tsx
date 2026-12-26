@@ -5,7 +5,11 @@ import { FONT_FAMILY, TEXT_COLOR } from "../../constants/style";
 import { grey } from "@mui/material/colors";
 import type { IGameState } from "../../interfaces/IGameState";
 
-export default function Scoreboard() {
+type ScoreboardProps = {
+    compact?: boolean;
+};
+
+export default function Scoreboard({ compact = false }: ScoreboardProps) {
     const sessionContext = useContext(SessionContext);
     const activeSession = sessionContext?.activeSession ?? null;
 
@@ -48,6 +52,48 @@ export default function Scoreboard() {
     }, [activeSession]);
 
     if (!sessionContext) return null;
+
+    if (compact) {
+        return (
+            <Stack
+                className="min-w-0 max-w-full overflow-hidden items-center px-2 sm:px-3 py-1.5 rounded-lg bg-zinc-900/85 backdrop-blur-xs outline-2 outline-zinc-700"
+                direction={"row"}
+                spacing={1}
+            >
+                <Stack className="min-w-0 items-center" direction="row" spacing={0.5}>
+                    <Box className={`size-2 shrink-0 rounded-full ${redConnected ? "bg-red-500" : "bg-amber-400 animate-pulse"}`} />
+                    <Typography className={`max-w-11 sm:max-w-24 truncate ${FONT_FAMILY} ${TEXT_COLOR} text-[11px]! sm:text-xs!`}>
+                        {redStrikerName}
+                    </Typography>
+                </Stack>
+
+                <Stack
+                    className="shrink-0 px-1.5 sm:px-2 py-0.5 items-center bg-zinc-800 outline-1 outline-zinc-600 rounded-xs"
+                    direction={"row"}
+                    spacing={0.5}
+                >
+                    <Typography className={`${FONT_FAMILY} text-red-400! text-sm! sm:text-base! font-bold!`}>
+                        {redStrikerScore}
+                    </Typography>
+                    <Typography className={`${FONT_FAMILY} text-zinc-400 text-xs!`}>:</Typography>
+                    <Typography className={`${FONT_FAMILY} text-blue-400! text-sm! sm:text-base! font-bold!`}>
+                        {blueStrikerScore}
+                    </Typography>
+                </Stack>
+
+                <Stack className="min-w-0 items-center" direction="row" spacing={0.5}>
+                    <Typography className={`max-w-11 sm:max-w-24 truncate ${FONT_FAMILY} ${TEXT_COLOR} text-[11px]! sm:text-xs!`}>
+                        {blueStrikerName}
+                    </Typography>
+                    <Box className={`size-2 shrink-0 rounded-full ${blueConnected ? "bg-blue-500" : "bg-amber-400 animate-pulse"}`} />
+                </Stack>
+
+                <Typography className={`hidden sm:block shrink-0 ${FONT_FAMILY} text-zinc-400 text-[10px]! uppercase pl-0.5`}>
+                    FT{targetScore}
+                </Typography>
+            </Stack>
+        );
+    }
 
     return (
         <Stack className="pb-6 items-center" spacing={1}>

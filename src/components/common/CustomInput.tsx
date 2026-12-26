@@ -91,10 +91,10 @@ export function CustomTextField({ type, color, value, ref, placeholder, limit = 
 
     return (
         <>
-            <FormControl className="justify-center gap-3" fullWidth>
+            <FormControl className="min-w-0 justify-center gap-2 sm:gap-3" fullWidth>
                 {label && (
                     <Stack className="items-center" direction={"row"} spacing={1}>
-                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} font-semibold! text-xl!`}>{label}</Typography>
+                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} font-semibold! text-base! sm:text-xl!`}>{label}</Typography>
                         {copiable && (
                             <IconButton size={"small"} disableRipple onClick={handleCopyInput}>
                                 <ContentCopy className={`size-4! ${TEXT_COLOR}`}/>
@@ -102,11 +102,11 @@ export function CustomTextField({ type, color, value, ref, placeholder, limit = 
                         )}
                     </Stack>
                 )}
-                <Stack className="items-center" direction={"row"} spacing={2.5}>
-                    <Box className="relative w-full">
-                        <OutlinedInput className={`${INPUT_BG_COLOR} ${type === "text" && FONT_FAMILY} ${TEXT_COLOR} ${outlineStyle} rounded-md! ${limit !== Infinity && 'pr-18!'}`} inputRef={ref} type={type} value={value} placeholder={placeholder} readOnly={readOnly} {...props} onChange={handleInputChange} />
+                <Stack className="w-full min-w-0 items-center" direction={"row"} spacing={2}>
+                    <Box className="relative min-w-0 flex-1">
+                        <OutlinedInput className={`${INPUT_BG_COLOR} ${type === "text" && FONT_FAMILY} ${TEXT_COLOR} ${outlineStyle} rounded-md! ${limit !== Infinity && 'pr-16! sm:pr-18!'}`} inputRef={ref} type={type} value={value} placeholder={placeholder} readOnly={readOnly} {...props} onChange={handleInputChange} />
                         {limit !== Infinity && (
-                            <Typography className={`absolute top-1/2 right-3 -translate-y-1/2 ${FONT_FAMILY} text-sm! text-zinc-500`}>{length} / {limit}</Typography>
+                            <Typography className={`absolute top-1/2 right-2.5 sm:right-3 -translate-y-1/2 ${FONT_FAMILY} text-xs! sm:text-sm! text-zinc-500`}>{length} / {limit}</Typography>
                         )}
                     </Box>
                     {tooltip && (
@@ -183,13 +183,15 @@ export function CustomSlider({ value, range, color, label, readOnly = false, onC
     }, [rail, thumb, track]);
 
     return (
-        <FormControl className="justify-center gap-3" fullWidth>
+        <FormControl className="justify-center gap-2 sm:gap-3" fullWidth>
             {label && (
-                <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} font-semibold! text-xl!`}>{label}</Typography>
+                <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} font-semibold! text-base! sm:text-xl!`}>{label}</Typography>
             )}
-            <Stack className="w-full justify-between items-center" direction={"row"} spacing={2}>
-                <Slider min={range[0]} max={range[1]} value={value} disabled={readOnly} {...props} onChange={onChange} onChangeCommitted={onChangeCommitted}/>
-                <Typography className={`w-14! text-center ${FONT_FAMILY} ${TEXT_COLOR} font-semibold! text-xl!`}>{value}</Typography>
+            <Stack className="w-full min-w-0 justify-between items-center pl-1.5" direction={"row"} spacing={2}>
+                <Box className="min-w-0 flex-1">
+                    <Slider min={range[0]} max={range[1]} value={value} disabled={readOnly} {...props} onChange={onChange} onChangeCommitted={onChangeCommitted}/>
+                </Box>
+                <Typography className={`w-10! sm:w-14! shrink-0 text-center ${FONT_FAMILY} ${TEXT_COLOR} font-semibold! text-base! sm:text-xl!`}>{value}</Typography>
             </Stack>
         </FormControl>
     );
@@ -237,11 +239,11 @@ export function CustomSwitch({ checked, color, label, onText = "On", offText = "
     return (
         <FormControl className="flex-row! justify-between items-center gap-3" fullWidth>
             {label && (
-                <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} font-semibold! text-xl!`}>{label}</Typography>
+                <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} font-semibold! text-base! sm:text-xl!`}>{label}</Typography>
             )}
-            <Stack className={`relative w-30 h-full ${INPUT_BG_COLOR} ${!disableOutline && 'outline-3'} ${outlineColor} rounded-xs cursor-pointer overflow-hidden`} direction={"row"} sx={{ boxShadow: disableBoxShadow ? "none" : `-5.5px 5.5px 0 ${boxShadowColor}` }} onClick={() => onChange()}>
-                <Typography className={`flex-1 z-10 ${FONT_FAMILY} ${TEXT_COLOR} text-center place-content-center`}>{onText}</Typography>
-                <Typography className={`flex-1 z-10 ${FONT_FAMILY} ${TEXT_COLOR} text-center place-content-center`}>{offText}</Typography>
+            <Stack className={`relative w-24 sm:w-30 h-9 sm:h-10 shrink-0 ${INPUT_BG_COLOR} ${!disableOutline && 'outline-3'} ${outlineColor} rounded-xs cursor-pointer overflow-hidden`} direction={"row"} sx={{ boxShadow: disableBoxShadow ? "none" : `-5.5px 5.5px 0 ${boxShadowColor}` }} onClick={() => onChange()}>
+                <Typography className={`flex-1 z-10 ${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-base! text-center place-content-center`}>{onText}</Typography>
+                <Typography className={`flex-1 z-10 ${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-base! text-center place-content-center`}>{offText}</Typography>
                 <Box className={`absolute top-0 left-0 w-1/2 h-full ${bgColor}`} component={motion.div} initial={{ left: checked ? "0%" : "50%" }} animate={{ left: checked ? "0%" : "50%" }}/>
             </Stack>
         </FormControl>

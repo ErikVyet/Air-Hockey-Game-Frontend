@@ -1,9 +1,9 @@
-import { Avatar, Box, Grid, IconButton, List, ListItem, Stack, Typography } from "@mui/material";
+import { Avatar, Box, IconButton, List, ListItem, Stack, Typography } from "@mui/material";
 import { grey } from "@mui/material/colors";
 import { FONT_FAMILY, TEXT_COLOR } from "../../constants/style";
 import { useContext, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { CustomTextField } from "./CustomInput";
-import { Person, Send } from "@mui/icons-material";
+import { Close, Person, Send } from "@mui/icons-material";
 import { SessionContext } from "../../contexts/SessionContext";
 import { SessionMessage } from "../../enums/SessionMessage";
 import type { IMessage } from "../../interfaces/IMessage";
@@ -20,49 +20,49 @@ type ChatMessageProps = {
 
 export function ChatMessage({ sender, content, timestamp, isHost = false, isSelf = false }: ChatMessageProps) {
     return (
-        <ListItem disableGutters>
-            <Grid className="w-full" rowSpacing={1} container>
-                <Grid size={1.3}></Grid>
-                <Grid className="pl-3 pr-2" size={10.7}>
-                    <Stack className="justify-between items-center" direction={"row"}>
-                        <Stack className="items-center" direction={"row"} spacing={1}>
-                            <Typography className={`max-w-18 text-sm! ${FONT_FAMILY} ${TEXT_COLOR} text-ellipsis overflow-hidden`}>
-                                {sender}
-                            </Typography>
-                            {isHost && (
-                                <Typography className={`text-sm! ${FONT_FAMILY} text-green-500 font-semibold!`}>
-                                    (Host)
-                                </Typography>
-                            )}
-                            {isSelf && (
-                                <Typography className={`text-sm! ${FONT_FAMILY} text-blue-500 font-semibold!`}>
-                                    (You)
-                                </Typography>
-                            )}
-                        </Stack>
-                        <Typography className={`text-xs! ${FONT_FAMILY} text-zinc-500`}>
-                            {dayjs(timestamp).format("HH : mm : ss")}
+        <ListItem disableGutters className="py-1.5! min-w-0 overflow-hidden">
+            <Stack className="w-full min-w-0" spacing={0.75}>
+                <Stack className="w-full min-w-0 justify-between items-center pl-10 pr-1" direction={"row"} spacing={1}>
+                    <Stack className="min-w-0 flex-1 items-center overflow-hidden" direction={"row"} spacing={0.75}>
+                        <Typography className={`min-w-0 truncate text-xs! sm:text-sm! ${FONT_FAMILY} ${TEXT_COLOR}`}>
+                            {sender}
                         </Typography>
+                        {isHost && (
+                            <Typography className={`shrink-0 text-xs! sm:text-sm! ${FONT_FAMILY} text-green-500 font-semibold!`}>
+                                (Host)
+                            </Typography>
+                        )}
+                        {isSelf && (
+                            <Typography className={`shrink-0 text-xs! sm:text-sm! ${FONT_FAMILY} text-blue-500 font-semibold!`}>
+                                (You)
+                            </Typography>
+                        )}
                     </Stack>
-                </Grid>
-                <Grid size={1.3}>
-                    <Avatar className="size-8! bg-zinc-800! border-2 border-zinc-600 place-self-center">
+                    <Typography className={`shrink-0 text-[11px]! sm:text-xs! ${FONT_FAMILY} text-zinc-500`}>
+                        {dayjs(timestamp).format("HH:mm:ss")}
+                    </Typography>
+                </Stack>
+                <Stack className="w-full items-start" direction={"row"} spacing={1.25}>
+                    <Avatar className="size-8! shrink-0 bg-zinc-800! border-2 border-zinc-600">
                         <Person className={`size-4.5! ${TEXT_COLOR}`} />
                     </Avatar>
-                </Grid>
-                <Grid className="pl-3 pr-2" size={10.7}>
-                    <Box className="px-3 py-2 size-full bg-zinc-800 outline-2 outline-zinc-600 rounded-md">
-                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-sm! text-ellipsis overflow-hidden break-words`}>
+                    <Box className="min-w-0 flex-1 px-3 py-2 bg-zinc-800 outline-2 outline-zinc-600 rounded-md">
+                        <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-sm! break-words`}>
                             {content}
                         </Typography>
                     </Box>
-                </Grid>
-            </Grid>
+                </Stack>
+            </Stack>
         </ListItem>
     );
 }
 
-export default function ChatPanel() {
+type ChatPanelProps = {
+    embedded?: boolean;
+    onClose?: () => void;
+};
+
+export default function ChatPanel({ embedded = false, onClose }: ChatPanelProps) {
     const sessionContext = useContext(SessionContext);
     const activeSession = sessionContext?.activeSession ?? null;
 
@@ -135,16 +135,37 @@ export default function ChatPanel() {
         setContent(event.currentTarget.value);
     };
 
-    return (
-        <Box className="w-md h-full p-10 self-start">
-            <Stack
-                className="h-full p-6 items-center rounded-lg bg-zinc-900/70 outline-3 outline-zinc-800"
-                spacing={1.5}
-                sx={{ boxShadow: `10px 10px 0 ${grey[800]}` }}
+    const innerContent = (
+        <Stack className="size-full min-h-0 min-w-0 items-stretch overflow-x-hidden" spacing={1.5}>
+            {(!embedded || onClose) && (
+                <Stack className="w-full min-w-0 justify-between items-center px-1" direction={"row"}>
+                    <Typography className={`${TEXT_COLOR} ${FONT_FAMILY} font-semibold! text-lg! sm:text-xl!`}>
+                        Chat
+                    </Typography>
+                    {onClose && (
+                        <IconButton
+                            size="small"
+                            aria-label="Close chat"
+                            className="bg-zinc-800! outline-2! outline-zinc-600!"
+                            onClick={onClose}
+                        >
+                            <Close className={`size-4! ${TEXT_COLOR}`} />
+                        </IconButton>
+                    )}
+                </Stack>
+            )}
+            <List
+                className="w-full flex-1 min-h-0 px-1 rounded-lg overflow-y-auto overflow-x-hidden touch-pan-y scrollbar-thin scrollbar-thumb-zinc-700"
+                ref={messageListRef}
             >
-                <Typography className={`${TEXT_COLOR} ${FONT_FAMILY} font-semibold! text-xl! self-start`}>Chat</Typography>
-                <List className="w-full flex-1 rounded-lg overflow-auto scrollbar-thin scrollbar-thumb-zinc-700" ref={messageListRef}>
-                    {messages.map((message, index) => (
+                {messages.length === 0 ? (
+                    <Box className="h-full flex items-center justify-center">
+                        <Typography className={`${FONT_FAMILY} text-zinc-500 text-xs! sm:text-sm!`}>
+                            No messages yet
+                        </Typography>
+                    </Box>
+                ) : (
+                    messages.map((message, index) => (
                         <ChatMessage
                             sender={message.senderName}
                             content={message.content}
@@ -153,9 +174,11 @@ export default function ChatPanel() {
                             isSelf={activeSession?.sessionId === message.senderId}
                             key={`${message.senderId}-${message.timestamp}-${index}`}
                         />
-                    ))}
-                </List>
-                <Stack className="w-full justify-between items-center" direction={"row"} spacing={3}>
+                    ))
+                )}
+            </List>
+            <Stack className="w-full min-w-0 justify-between items-center px-1 pt-1 pb-1" direction={"row"} spacing={1.5}>
+                <Box className="min-w-0 flex-1">
                     <CustomTextField
                         ref={textFieldRef}
                         value={content}
@@ -167,11 +190,30 @@ export default function ChatPanel() {
                         disableBoxShadow
                         onChange={handleContentChange}
                     />
-                    <IconButton className="bg-zinc-800! outline-2! outline-zinc-500!" ref={submitButtonRef} onClick={handleMessageSubmit}>
-                        <Send className={`size-4! ${TEXT_COLOR}`} />
-                    </IconButton>
-                </Stack>
+                </Box>
+                <IconButton
+                    className="size-10! shrink-0 bg-zinc-800! outline-2! outline-zinc-500!"
+                    ref={submitButtonRef}
+                    onClick={handleMessageSubmit}
+                >
+                    <Send className={`size-4! ${TEXT_COLOR}`} />
+                </IconButton>
             </Stack>
+        </Stack>
+    );
+
+    if (embedded) {
+        return <Box className="size-full min-h-0 min-w-0 flex flex-col overflow-hidden">{innerContent}</Box>;
+    }
+
+    return (
+        <Box className="w-full md:w-84 lg:w-md h-full p-4 md:p-5 lg:p-10 self-start">
+            <Box
+                className="size-full p-4 sm:p-6 rounded-lg bg-zinc-900/75 backdrop-blur-xs outline-3 outline-zinc-800"
+                sx={{ boxShadow: `10px 10px 0 ${grey[800]}` }}
+            >
+                {innerContent}
+            </Box>
         </Box>
     );
 }

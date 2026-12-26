@@ -113,43 +113,49 @@ export default function SessionList() {
 
     return (
         <>
-            <Stack className="w-full justify-center items-center" spacing={3}>
+            <Stack className="w-full justify-center items-center" spacing={2.5}>
                 <CustomTextField value={searchSession} type={"text"} color={"green"} placeholder={"Find Session"} onChange={handleSearchSessionChange} />
-                <Stack className="w-full justify-between items-center" direction={"row"} spacing={1.5}>
+                <Stack className="w-full justify-between items-stretch" direction={"row"} spacing={1.5}>
                     <Box
-                        className="w-full h-[40vh] p-2.5 place-content-center text-center rounded-md bg-zinc-900/60 outline-3 outline-green-500"
+                        className="w-full h-[40dvh] min-h-44 max-h-96 p-2 sm:p-2.5 place-content-center text-center rounded-md bg-zinc-900/60 outline-3 outline-green-500"
                         sx={{ boxShadow: `-6px 6px 0 ${green[300]}` }}
                     >
                         {isLoading ? (
                             <CircularProgress className="size-10! text-green-500!" />
                         ) : resultSessions.length === 0 ? (
-                            <Typography className={`${FONT_FAMILY} text-zinc-400 text-sm!`}>No active sessions found</Typography>
+                            <Typography className={`${FONT_FAMILY} text-zinc-400 text-xs! sm:text-sm!`}>
+                                No active sessions found
+                            </Typography>
                         ) : (
-                            <List className="size-full rounded-sm overflow-auto scrollbar-none" ref={sessionListRef} disablePadding>
+                            <List className="size-full rounded-sm overflow-y-auto overflow-x-hidden touch-pan-y scrollbar-none" ref={sessionListRef} disablePadding>
                                 {resultSessions.map((session, index) => (
                                     <ListItem
-                                        className={`h-14 justify-between! pr-2.5 bg-zinc-800 ${index < resultSessions.length - 1 && "mb-2.5"} rounded-sm overflow-hidden`}
+                                        className={`min-h-14 justify-between! gap-2 pr-2 sm:pr-2.5 bg-zinc-800 ${index < resultSessions.length - 1 && "mb-2.5"} rounded-sm overflow-hidden`}
                                         alignItems={"center"}
                                         key={session.roomId}
                                         disablePadding
                                     >
-                                        <Stack className="h-full flex-1" direction={"row"}>
-                                            <Box className={`w-4.5 h-full ${session.clients < session.maxClients && !session.locked ? "bg-green-500" : "bg-red-500"}`} />
-                                            <Stack className="items-center p-3" direction={"row"} spacing={1.5}>
-                                                <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-sm! line-clamp-1 text-ellipsis`}>
+                                        <Stack className="min-w-0 flex-1 self-stretch items-center" direction={"row"}>
+                                            <Box
+                                                className={`w-3 sm:w-4.5 self-stretch shrink-0 ${session.clients < session.maxClients && !session.locked ? "bg-green-500" : "bg-red-500"}`}
+                                            />
+                                            <Stack className="min-w-0 flex-1 items-center px-2.5 sm:px-3 py-2" direction={"row"} spacing={1}>
+                                                <Typography className={`min-w-0 truncate ${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-sm! text-left`}>
                                                     {session.metadata?.sessionName || "Air Hockey Room"}
                                                 </Typography>
-                                                <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-sm! text-center whitespace-nowrap`}>
-                                                    ( {session.clients} / {session.maxClients} )
+                                                <Typography className={`shrink-0 ${FONT_FAMILY} text-zinc-300 text-xs! sm:text-sm! whitespace-nowrap`}>
+                                                    ({session.clients}/{session.maxClients})
                                                 </Typography>
-                                                {session.metadata?.hasPassword && <LockOutlined className="size-4! text-yellow-500" />}
+                                                {session.metadata?.hasPassword && (
+                                                    <LockOutlined className="size-3.5! sm:size-4! shrink-0 text-yellow-500" />
+                                                )}
                                             </Stack>
                                         </Stack>
                                         <Button
-                                            className={`${FONT_FAMILY} ${TEXT_COLOR} normal-case! bg-zinc-900! outline-2! outline-zinc-600!`}
+                                            className={`shrink-0 min-w-14! min-h-9! ${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-sm! normal-case! bg-zinc-900! outline-2! outline-zinc-600!`}
                                             variant={"contained"}
                                             size={"small"}
-                                            sx={{ boxShadow: `-5px 5px 0 ${grey[800]}` }}
+                                            sx={{ boxShadow: `-4px 4px 0 ${grey[800]}` }}
                                             disabled={isJoining || session.locked || session.clients >= session.maxClients}
                                             disableRipple
                                             onClick={() =>
@@ -165,7 +171,9 @@ export default function SessionList() {
                             </List>
                         )}
                     </Box>
-                    <CustomScrollbar value={scrollProgress} color={"green"} onChange={handleSessionListScrollbarSlide} />
+                    <Box className="hidden sm:flex items-center">
+                        <CustomScrollbar value={scrollProgress} color={"green"} onChange={handleSessionListScrollbarSlide} />
+                    </Box>
                 </Stack>
             </Stack>
             <CustomDialogWithTextField

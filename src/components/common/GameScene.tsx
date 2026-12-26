@@ -2,9 +2,9 @@ import HockeyTable from "./HockeyTable";
 import Striker from "./Striker";
 import Puck from "./Puck";
 import { useContext, useEffect, useRef } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { SessionContext } from "../../contexts/SessionContext";
-import { Mesh, Plane, Vector3 } from "three";
+import { Mesh, Plane, Vector2, Vector3 } from "three";
 import {
     BLUE_STRIKER_INITIAL_POSITION,
     BLUE_STRIKER_NAME,
@@ -38,6 +38,7 @@ import { soundEngine } from "../../utils/sound";
 const TABLE_PLANE = new Plane(new Vector3(0, 1, 0), -TABLE_SURFACE_Y);
 const INTERP_DELAY_MS = 35;
 const MAX_SNAPSHOT_BUFFER = 8;
+const TOUCH_STRIKER_OFFSET_Z = 0.12;
 
 type TimedSnapshot = {
     receivedAt: number;
@@ -66,14 +67,21 @@ export function FixedGameScene() {
 type DynamicGameSceneProps = {
     onPingUpdate?: (rttMs: number) => void;
     isMenuOpen?: boolean;
+    isChatOpen?: boolean;
 };
 
-export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGameSceneProps) {
+export function DynamicGameScene({
+    onPingUpdate,
+    isMenuOpen = false,
+    isChatOpen = false,
+}: DynamicGameSceneProps) {
     const settingContext = useContext(SettingContext);
     const sessionContext = useContext(SessionContext);
+    const { gl } = useThree();
 
     const fps = settingContext?.fps ?? 60;
     const masterVolume = settingContext?.masterVolume ?? 100;
+    const touchOffset = settingContext?.touchOffset ?? true;
     const activeSession = sessionContext?.activeSession ?? null;
 
     const redMeshRef = useRef<Mesh>(null);
@@ -96,17 +104,94 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
     const recentLocalHitUntilRef = useRef<number>(0);
     const lastLocalHitSoundAtRef = useRef<number>(0);
     const needsHardSnapRef = useRef<boolean>(true);
+    const lastPointerTypeRef = useRef<string>("mouse");
+    const pointerNdcRef = useRef<Vector2>(new Vector2());
+    const hasValidPointerRef = useRef<boolean>(false);
+    const isTouchingRef = useRef<boolean>(false);
+    const activeTouchIdRef = useRef<number | null>(null);
     const masterVolumeRef = useRef<number>(masterVolume);
     const fpsRef = useRef<number>(fps);
-    const isMenuOpenRef = useRef<boolean>(isMenuOpen);
+    const touchOffsetRef = useRef<boolean>(touchOffset);
+    const isOverlayBlockingInputRef = useRef<boolean>(isMenuOpen || isChatOpen);
     const onPingUpdateRef = useRef(onPingUpdate);
 
     useEffect(() => {
         masterVolumeRef.current = masterVolume;
         fpsRef.current = fps;
-        isMenuOpenRef.current = isMenuOpen;
+        touchOffsetRef.current = touchOffset;
+        isOverlayBlockingInputRef.current = isMenuOpen || isChatOpen;
         onPingUpdateRef.current = onPingUpdate;
-    }, [fps, isMenuOpen, masterVolume, onPingUpdate]);
+    }, [fps, isChatOpen, isMenuOpen, masterVolume, onPingUpdate, touchOffset]);
+
+    // Track real pointer/touch events on the canvas so strikers never fly to default (0, 0) center
+    useEffect(() => {
+        const domElement = gl.domElement;
+
+        const updateNdcFromEvent = (event: PointerEvent) => {
+            const rect = domElement.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            const ny = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+            pointerNdcRef.current.set(nx, ny);
+        };
+
+        const handlePointerDown = (event: PointerEvent) => {
+            if (event.pointerType) {
+                lastPointerTypeRef.current = event.pointerType;
+            }
+            if (event.pointerType === "touch") {
+                if (activeTouchIdRef.current !== null) return;
+                activeTouchIdRef.current = event.pointerId;
+                isTouchingRef.current = true;
+                try {
+                    domElement.setPointerCapture(event.pointerId);
+                } catch {
+                    // Ignore if capture is unsupported
+                }
+            }
+            updateNdcFromEvent(event);
+            hasValidPointerRef.current = true;
+        };
+
+        const handlePointerMove = (event: PointerEvent) => {
+            if (event.pointerType) {
+                lastPointerTypeRef.current = event.pointerType;
+            }
+            if (event.pointerType === "touch") {
+                if (!isTouchingRef.current || activeTouchIdRef.current !== event.pointerId) return;
+            } else if (phaseRef.current !== "playing") {
+                return;
+            }
+            updateNdcFromEvent(event);
+            hasValidPointerRef.current = true;
+        };
+
+        const handlePointerUpOrCancel = (event: PointerEvent) => {
+            if (event.pointerType === "touch" && activeTouchIdRef.current === event.pointerId) {
+                isTouchingRef.current = false;
+                activeTouchIdRef.current = null;
+                try {
+                    if (domElement.hasPointerCapture(event.pointerId)) {
+                        domElement.releasePointerCapture(event.pointerId);
+                    }
+                } catch {
+                    // Ignore release failures
+                }
+            }
+        };
+
+        domElement.addEventListener("pointerdown", handlePointerDown);
+        domElement.addEventListener("pointermove", handlePointerMove);
+        window.addEventListener("pointerup", handlePointerUpOrCancel);
+        window.addEventListener("pointercancel", handlePointerUpOrCancel);
+
+        return () => {
+            domElement.removeEventListener("pointerdown", handlePointerDown);
+            domElement.removeEventListener("pointermove", handlePointerMove);
+            window.removeEventListener("pointerup", handlePointerUpOrCancel);
+            window.removeEventListener("pointercancel", handlePointerUpOrCancel);
+        };
+    }, [gl]);
 
     const applySnapshotHard = (snap: PhysicsSnapshotPayload) => {
         const st = localPhysicsRef.current;
@@ -135,6 +220,19 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
     useEffect(() => {
         if (!activeSession) return;
 
+        // Reset local networking & pointer tracking cleanly on fresh/reconnected session
+        inputSeqRef.current = 0;
+        lastInputSentAtRef.current = 0;
+        lastSentPosRef.current.x = Number.NaN;
+        lastSentPosRef.current.z = Number.NaN;
+        recentLocalHitUntilRef.current = 0;
+        needsHardSnapRef.current = true;
+        hasValidPointerRef.current = false;
+        isTouchingRef.current = false;
+        activeTouchIdRef.current = null;
+        snapshotBufferRef.current = [];
+        latestSnapshotRef.current = null;
+
         const syncMetadataFromState = (state: IGameState) => {
             phaseRef.current = (state.phase as MatchPhase) ?? "countdown";
             const me = state.players?.get(activeSession.sessionId);
@@ -152,8 +250,11 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
         const handleStateChange = (state: IGameState) => {
             const prevPhase = phaseRef.current;
             syncMetadataFromState(state);
-            if (prevPhase !== state.phase && (state.phase === "countdown" || state.phase === "paused_disconnect")) {
+            if (prevPhase !== state.phase && (state.phase === "countdown" || state.phase === "goal" || state.phase === "paused_disconnect")) {
                 needsHardSnapRef.current = true;
+                hasValidPointerRef.current = false;
+                isTouchingRef.current = false;
+                activeTouchIdRef.current = null;
             }
         };
 
@@ -181,7 +282,7 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
             // Reconcile active player's local predicted state against authoritative server snapshot
             const local = localPhysicsRef.current;
 
-            // 1. Own striker soft reconciliation (prevents rubber-banding while preventing drift)
+            // 1. Own striker soft reconciliation
             const srvMy = mySide === "red" ? snap.red : snap.blue;
             const myBody = mySide === "red" ? local.redStriker : local.blueStriker;
             const strikerErr = Math.hypot(srvMy[0] - myBody.x, srvMy[1] - myBody.z);
@@ -191,9 +292,8 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
                 myBody.vx = srvMy[2];
                 myBody.vz = srvMy[3];
             } else if (strikerErr > 0.025) {
-                // Only gently nudge once our latest input has been processed
                 const acked = mySide === "red" ? snap.ackRed : snap.ackBlue;
-                const factor = acked >= inputSeqRef.current ? 0.28 : 0.10;
+                const factor = acked >= inputSeqRef.current ? 0.28 : 0.1;
                 myBody.x += (srvMy[0] - myBody.x) * factor;
                 myBody.z += (srvMy[1] - myBody.z) * factor;
             }
@@ -232,13 +332,12 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
             const posErr = Math.hypot(targetX - local.puck.x, targetZ - local.puck.z);
             const inLocalHitWindow = now < recentLocalHitUntilRef.current;
 
-            if (posErr > 0.30 && !inLocalHitWindow) {
+            if (posErr > 0.3 && !inLocalHitWindow) {
                 local.puck.x = targetX;
                 local.puck.z = targetZ;
                 local.puck.vx = targetVx;
                 local.puck.vz = targetVz;
             } else {
-                // During a fresh local hit, let local prediction lead smoothly until server confirmation returns
                 const posBlend = inLocalHitWindow ? 0.12 : posErr > 0.12 ? 0.5 : 0.32;
                 const velBlend = inLocalHitWindow ? 0.16 : 0.65;
                 local.puck.x += (targetX - local.puck.x) * posBlend;
@@ -258,7 +357,6 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
             }
 
             if (evt.type === "collision" && evt.kind) {
-                // Skip duplicate sound if we already played this striker hit locally
                 if (
                     evt.kind === "striker" &&
                     evt.side === controlledSideRef.current &&
@@ -279,7 +377,6 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
         const handlePong = (payload: { clientTime?: number }) => {
             if (typeof payload?.clientTime !== "number") return;
             const sampleRtt = Math.max(0, Math.min(1000, performance.now() - payload.clientTime));
-            // Exponential moving average for stable RTT estimation
             rttMsRef.current = rttMsRef.current * 0.7 + sampleRtt * 0.3;
             onPingUpdateRef.current?.(Math.round(rttMsRef.current));
         };
@@ -290,7 +387,6 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
         const offRestore = activeSession.onMessage(SessionMessage.RESTORE_STATE, handleRestoreState);
         const offPong = activeSession.onMessage(SessionMessage.PONG, handlePong);
 
-        // Periodic ping measurement
         const sendPing = () => {
             try {
                 activeSession.send(SessionMessage.PING, performance.now());
@@ -319,7 +415,7 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
         };
     }, [activeSession]);
 
-    useFrame(({ raycaster, camera, pointer }, delta) => {
+    useFrame(({ raycaster, camera }, delta) => {
         const dt = Math.min(delta, 0.05);
         const mySide = controlledSideRef.current;
         const phase = phaseRef.current;
@@ -327,19 +423,35 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
         const now = performance.now();
 
         if (mySide && activeSession) {
-            // 1. Update local striker target from ray-plane intersection when playing & menu closed
-            if (phase === "playing" && !isMenuOpenRef.current && !document.hidden) {
-                raycaster.setFromCamera(pointer, camera);
+            const canTrackPointer =
+                phase === "playing" &&
+                !isOverlayBlockingInputRef.current &&
+                !document.hidden &&
+                hasValidPointerRef.current &&
+                (lastPointerTypeRef.current !== "touch" || isTouchingRef.current);
+
+            // 1. Update local striker target only when the player has real pointer/touch input
+            if (canTrackPointer) {
+                raycaster.setFromCamera(pointerNdcRef.current, camera);
                 const hit = raycaster.ray.intersectPlane(TABLE_PLANE, planeHitRef.current);
                 if (hit) {
-                    const clamped = setStrikerTarget(local, mySide, hit.x, hit.z);
+                    let targetZ = hit.z;
+                    if (lastPointerTypeRef.current === "touch" && touchOffsetRef.current) {
+                        // Shift striker slightly ahead of fingertip toward center line to prevent finger occlusion
+                        targetZ += mySide === "red" ? -TOUCH_STRIKER_OFFSET_Z : TOUCH_STRIKER_OFFSET_Z;
+                    }
+
+                    const clamped = setStrikerTarget(local, mySide, hit.x, targetZ);
 
                     const sendIntervalMs = 1000 / clamp(fpsRef.current, 30, 120);
                     const movedEnough =
                         !Number.isFinite(lastSentPosRef.current.x) ||
                         Math.hypot(clamped.x - lastSentPosRef.current.x, clamped.z - lastSentPosRef.current.z) > 0.0008;
 
-                    if (now - lastInputSentAtRef.current >= sendIntervalMs && (movedEnough || now - lastInputSentAtRef.current >= 50)) {
+                    if (
+                        now - lastInputSentAtRef.current >= sendIntervalMs &&
+                        (movedEnough || now - lastInputSentAtRef.current >= 50)
+                    ) {
                         lastInputSentAtRef.current = now;
                         lastSentPosRef.current.x = clamped.x;
                         lastSentPosRef.current.z = clamped.z;
@@ -357,7 +469,7 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
                 }
             }
 
-            // 2. Smoothly extrapolate/interpolate opponent striker from latest server snapshot
+            // 2. Smoothly extrapolate/interpolate opponent striker
             const latest = latestSnapshotRef.current;
             const oppSide: PlayerSide = mySide === "red" ? "blue" : "red";
             const oppBody = oppSide === "red" ? local.redStriker : local.blueStriker;
@@ -376,7 +488,7 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
                 oppBody.vz = srvOpp[3];
             }
 
-            // 3. Advance local client-side physics prediction (own striker + immediate puck hit response)
+            // 3. Advance local client-side physics prediction
             if (phase === "playing") {
                 const stepResult = stepPhysics(local, dt, {
                     detectGoals: false,
@@ -386,7 +498,6 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
                     simulateBlue: mySide === "blue",
                 });
 
-                // Detect immediate local striker hit on puck for zero-latency feel & instant audio
                 for (let i = 0; i < stepResult.collisions.length; i++) {
                     const col = stepResult.collisions[i];
                     if (col.kind === "striker" && col.side === mySide) {
@@ -399,7 +510,7 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
                 }
             }
         } else {
-            // Spectator mode: silky-smooth buffered snapshot interpolation
+            // Spectator mode: buffered snapshot interpolation
             const buf = snapshotBufferRef.current;
             if (buf.length >= 2 && phase === "playing") {
                 const renderTime = now - INTERP_DELAY_MS;
@@ -416,7 +527,6 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
 
                 const span = b.receivedAt - a.receivedAt;
                 if (renderTime >= b.receivedAt) {
-                    // Mild forward extrapolation capped at 40ms
                     const extraSec = clamp((renderTime - b.receivedAt) / 1000, 0, 0.04);
                     local.puck.x = b.data.puck[0] + b.data.puck[2] * extraSec;
                     local.puck.z = b.data.puck[1] + b.data.puck[3] * extraSec;
@@ -438,7 +548,6 @@ export function DynamicGameScene({ onPingUpdate, isMenuOpen = false }: DynamicGa
             }
         }
 
-        // Apply directly to Three.js meshes (zero React overhead)
         if (puckMeshRef.current) {
             puckMeshRef.current.position.set(local.puck.x, PUCK_Y, local.puck.z);
         }

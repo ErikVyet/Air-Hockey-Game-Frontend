@@ -8,6 +8,8 @@ export const SettingContext = createContext<{
     setFps: Dispatch<SetStateAction<number>>;
     fullScreen: boolean;
     setFullScreen: Dispatch<SetStateAction<boolean>>;
+    touchOffset: boolean;
+    setTouchOffset: Dispatch<SetStateAction<boolean>>;
     vrMode: boolean;
     setVrMode: Dispatch<SetStateAction<boolean>>;
     arMode: boolean;

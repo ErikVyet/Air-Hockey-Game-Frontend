@@ -11,7 +11,11 @@ import { SessionViewport } from "../../enums/SessionViewport";
 import { Add, EditOutlined, Remove, SwapHoriz } from "@mui/icons-material";
 import CustomDialogWithTextField from "../common/CustomDialogWithTextField";
 
-export default function SpectatorControlPanel() {
+type SpectatorControlPanelProps = {
+    embedded?: boolean;
+};
+
+export default function SpectatorControlPanel({ embedded = false }: SpectatorControlPanelProps) {
     const sessionContext = useContext(SessionContext);
     const menuContext = useContext(MenuContext);
 
@@ -86,104 +90,127 @@ export default function SpectatorControlPanel() {
         activeSession?.send(SessionMessage.KICK_PLAYER, targetSessionId);
     };
 
-    return (
-        <>
-            <Box className="w-md p-10 self-start">
-                <Stack
-                    className="size-full p-6 items-center rounded-lg bg-zinc-900/70 outline-3 outline-zinc-800"
-                    spacing={1.5}
-                    sx={{ boxShadow: `10px 10px 0 ${grey[800]}` }}
-                >
-                    <Typography className={`${TEXT_COLOR} ${FONT_FAMILY} font-semibold! text-xl! self-start`}>
-                        Spectators ({spectators.length}/{maxSpectators})
-                    </Typography>
-                    <List className="w-full p-3! rounded-lg outline-3 outline-zinc-500" sx={{ boxShadow: `8px 8px 0 ${grey[700]}` }}>
-                        {spectators.map((spectator) => (
-                            <ListItem
-                                className="h-15 pr-3 mb-3 justify-between! bg-zinc-800/80 rounded-md overflow-hidden"
-                                key={spectator.sessionId}
-                                disablePadding
-                                disableGutters
-                            >
-                                <Stack className="h-full items-center" direction={"row"} spacing={1.5}>
-                                    <Box className="w-5 h-full bg-green-500" />
-                                    <Typography className={`${FONT_FAMILY} ${TEXT_COLOR}`}>{spectator.name}</Typography>
-                                    {activeSession?.sessionId === spectator.sessionId && (
-                                        <Tooltip title={"Change your name"} placement={"top"} arrow>
-                                            <IconButton size={"small"} disableRipple onClick={handleOpenNameDialog}>
-                                                <EditOutlined className={`size-4! ${TEXT_COLOR}`} />
-                                            </IconButton>
-                                        </Tooltip>
-                                    )}
-                                </Stack>
-                                {isHost && (
-                                    <Button
-                                        className={`px-2! py-1! ${FONT_FAMILY} ${TEXT_COLOR} bg-red-500! outline-2! outline-red-800!`}
-                                        variant={"contained"}
-                                        sx={{ boxShadow: `-4px 4px 0 ${red[400]}` }}
-                                        disableRipple
-                                        onClick={() => handleKickSpectator(spectator.sessionId)}
-                                    >
-                                        Kick
-                                    </Button>
-                                )}
-                            </ListItem>
-                        ))}
-                        {Array.from({ length: emptySlots }).map((_, index) => (
-                            <ListItem
-                                className={`h-15 pr-3! justify-between! bg-zinc-800/80 rounded-md overflow-hidden ${index < emptySlots - 1 && "mb-3"}`}
-                                key={index}
-                                disablePadding
-                                disableGutters
-                            >
-                                <Stack className="h-full items-center" direction={"row"} spacing={1.5}>
-                                    <Box className="w-5 h-full bg-zinc-500" />
-                                    <Typography className={`${FONT_FAMILY} ${TEXT_COLOR}`}>Waiting for spectator...</Typography>
-                                </Stack>
-                                {isHost && (
-                                    <Tooltip title={"Decrease max spectators"} placement={"right"}>
-                                        <IconButton
-                                            className="bg-zinc-900! outline-2! outline-zinc-500!"
-                                            size={"small"}
-                                            onClick={() => handleUpdateMaxSpectators("-")}
-                                        >
-                                            <Remove className={`size-5! ${TEXT_COLOR}`} />
-                                        </IconButton>
-                                    </Tooltip>
-                                )}
-                                {!isHost && sessionViewport === SessionViewport.PLAYER_2 && (
-                                    <Tooltip title={"Change to spectator"} placement={"right"}>
-                                        <IconButton
-                                            className="bg-zinc-900! outline-2! outline-zinc-500!"
-                                            size={"small"}
-                                            onClick={handleChangeToSpectator}
-                                        >
-                                            <SwapHoriz className={`size-5! ${TEXT_COLOR}`} />
-                                        </IconButton>
-                                    </Tooltip>
-                                )}
-                            </ListItem>
-                        ))}
-                        {isHost && maxSpectators < 4 && (
-                            <ListItem
-                                className={`h-15 pr-3! ${maxSpectators > 0 && "mt-3"} justify-center! rounded-md overflow-hidden`}
-                                disablePadding
-                                disableGutters
-                            >
-                                <Tooltip title={"Add another spectator slot"}>
-                                    <IconButton
-                                        className="bg-zinc-900! outline-2! outline-zinc-500!"
-                                        size={"small"}
-                                        onClick={() => handleUpdateMaxSpectators("+")}
-                                    >
-                                        <Add className={`size-5! ${TEXT_COLOR}`} />
+    const panelBody = (
+        <Stack
+            className="size-full min-h-0 min-w-0 items-center overflow-y-auto overflow-x-hidden touch-pan-y pl-1.5 pr-2.5 pt-1 pb-2.5"
+            spacing={1.5}
+        >
+            <Typography className={`${TEXT_COLOR} ${FONT_FAMILY} font-semibold! text-base! sm:text-xl! self-start`}>
+                Spectators ({spectators.length}/{maxSpectators})
+            </Typography>
+            <List className="w-full p-2.5! sm:p-3! rounded-lg outline-3 outline-zinc-500" sx={{ boxShadow: `6px 6px 0 ${grey[700]}` }}>
+                {spectators.map((spectator) => (
+                    <ListItem
+                        className="min-h-14 sm:min-h-15 pr-2.5 sm:pr-3 mb-2.5 sm:mb-3 gap-2 justify-between! bg-zinc-800/80 rounded-md overflow-hidden"
+                        key={spectator.sessionId}
+                        disablePadding
+                        disableGutters
+                    >
+                        <Stack className="min-w-0 flex-1 self-stretch items-center" direction={"row"} spacing={1.25}>
+                            <Box className="w-3.5 sm:w-5 self-stretch shrink-0 bg-green-500" />
+                            <Typography className={`min-w-0 truncate ${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-base!`}>
+                                {spectator.name}
+                            </Typography>
+                            {activeSession?.sessionId === spectator.sessionId && (
+                                <Tooltip title={"Change your name"} placement={"top"} arrow>
+                                    <IconButton size={"small"} disableRipple onClick={handleOpenNameDialog}>
+                                        <EditOutlined className={`size-4! ${TEXT_COLOR}`} />
                                     </IconButton>
                                 </Tooltip>
-                            </ListItem>
+                            )}
+                        </Stack>
+                        {isHost && (
+                            <Button
+                                className={`shrink-0 min-h-9! px-2.5! py-1! ${FONT_FAMILY} ${TEXT_COLOR} text-xs! bg-red-500! outline-2! outline-red-800!`}
+                                variant={"contained"}
+                                sx={{ boxShadow: `-3px 3px 0 ${red[400]}` }}
+                                disableRipple
+                                onClick={() => handleKickSpectator(spectator.sessionId)}
+                            >
+                                Kick
+                            </Button>
                         )}
-                    </List>
-                </Stack>
-            </Box>
+                    </ListItem>
+                ))}
+                {Array.from({ length: emptySlots }).map((_, index) => (
+                    <ListItem
+                        className={`min-h-14 sm:min-h-15 pr-2.5 sm:pr-3! justify-between! bg-zinc-800/80 rounded-md overflow-hidden ${index < emptySlots - 1 && "mb-2.5 sm:mb-3"}`}
+                        key={index}
+                        disablePadding
+                        disableGutters
+                    >
+                        <Stack className="self-stretch items-center" direction={"row"} spacing={1.25}>
+                            <Box className="w-3.5 sm:w-5 self-stretch shrink-0 bg-zinc-500" />
+                            <Typography className={`${FONT_FAMILY} ${TEXT_COLOR} text-xs! sm:text-base!`}>
+                                Waiting for spectator...
+                            </Typography>
+                        </Stack>
+                        {isHost && (
+                            <Tooltip title={"Decrease max spectators"} placement={"right"}>
+                                <IconButton
+                                    className="bg-zinc-900! outline-2! outline-zinc-500!"
+                                    size={"small"}
+                                    onClick={() => handleUpdateMaxSpectators("-")}
+                                >
+                                    <Remove className={`size-5! ${TEXT_COLOR}`} />
+                                </IconButton>
+                            </Tooltip>
+                        )}
+                        {!isHost && sessionViewport === SessionViewport.PLAYER_2 && (
+                            <Tooltip title={"Change to spectator"} placement={"right"}>
+                                <IconButton
+                                    className="bg-zinc-900! outline-2! outline-zinc-500!"
+                                    size={"small"}
+                                    onClick={handleChangeToSpectator}
+                                >
+                                    <SwapHoriz className={`size-5! ${TEXT_COLOR}`} />
+                                </IconButton>
+                            </Tooltip>
+                        )}
+                    </ListItem>
+                ))}
+                {!isHost && spectators.length === 0 && emptySlots === 0 && (
+                    <ListItem className="min-h-14 justify-center!" disablePadding>
+                        <Typography className={`${FONT_FAMILY} text-zinc-400 text-xs! sm:text-sm!`}>
+                            Spectator slots are disabled
+                        </Typography>
+                    </ListItem>
+                )}
+                {isHost && maxSpectators < 4 && (
+                    <ListItem
+                        className={`min-h-14 ${(maxSpectators > 0) && "mt-2.5"} justify-center! rounded-md overflow-hidden`}
+                        disablePadding
+                        disableGutters
+                    >
+                        <Tooltip title={"Add another spectator slot"}>
+                            <IconButton
+                                className="bg-zinc-900! outline-2! outline-zinc-500!"
+                                size={"small"}
+                                onClick={() => handleUpdateMaxSpectators("+")}
+                            >
+                                <Add className={`size-5! ${TEXT_COLOR}`} />
+                            </IconButton>
+                        </Tooltip>
+                    </ListItem>
+                )}
+            </List>
+        </Stack>
+    );
+
+    return (
+        <>
+            {embedded ? (
+                <Box className="size-full min-h-0">{panelBody}</Box>
+            ) : (
+                <Box className="w-full md:w-84 lg:w-md max-h-full p-4 md:p-5 lg:p-10 self-start">
+                    <Box
+                        className="size-full p-5 sm:p-6 rounded-lg bg-zinc-900/75 backdrop-blur-xs outline-3 outline-zinc-800"
+                        sx={{ boxShadow: `10px 10px 0 ${grey[800]}` }}
+                    >
+                        {panelBody}
+                    </Box>
+                </Box>
+            )}
             <CustomDialogWithTextField
                 open={openNameDialog}
                 title={"New Name"}
